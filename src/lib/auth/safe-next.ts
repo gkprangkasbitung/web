@@ -26,12 +26,12 @@ export function safeNextPath(next: string | null | undefined, area: PortalArea =
 }
 
 /**
- * For /auth/callback: the invite landing page (admin invites), or a path
- * inside either portal (the "Akun Jemaat" invite lands on /jemaat). Anything
+ * For /auth/callback: the invite landing page (admin invites), the Lupa
+ * Password landing page (stage 14f), or a path inside either portal (the "Akun Jemaat" invite lands on /jemaat). Anything
  * else falls back to /admin.
  */
 export function safeCallbackPath(next: string | null | undefined): string {
-  if (next === "/auth/set-password") return next;
+  if (next === "/auth/set-password" || next === "/auth/reset-password") return next;
   const jemaat = safeNextPath(next, "jemaat");
   if (jemaat !== "/jemaat" || next === "/jemaat") return jemaat;
   return safeNextPath(next, "admin");

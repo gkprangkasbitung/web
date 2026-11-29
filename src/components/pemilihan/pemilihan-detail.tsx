@@ -190,6 +190,7 @@ export function PemilihanDetail({
         <AkunPortalImpor
           ref={akunRef}
           pemilihanId={row.id}
+          pemilihanNama={row.nama}
           rows={akun}
           proses={prosesAkun}
           masaBerlakuHari={row.masaBerlakuHari}

@@ -336,3 +336,11 @@ export function formatDateRangeLong(start: IsoDate, end: IsoDate): string {
   }
   return `${formatDateLong(start)} – ${formatDateLong(end)}`;
 }
+
+/** An instant in WIB for a file name: "20261129-1042" (YYYYMMDD-HHmm, stage 14f exports). */
+export function fileStampWib(value: string | Date = new Date()): string {
+  const instant = typeof value === "string" ? new Date(value) : value;
+  if (Number.isNaN(instant.getTime())) throw new RangeError(`Invalid timestamp: ${String(value)}`);
+  const { year, month, day, hour, minute } = jakartaComponents(instant);
+  return `${year}${pad(month)}${pad(day)}-${pad(hour)}${pad(minute)}`;
+}

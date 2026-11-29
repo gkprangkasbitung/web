@@ -97,6 +97,19 @@ export type Database = {
                   Relationships: [
                     
                   ]
+                },"email_verifikasi": {
+                  Row: {
+                    "dibuat_pada": string,"email": string,"kedaluwarsa": string,"kode_hash": string,"percobaan": number,"user_id": string
+                  }
+                  Insert: {
+                    "dibuat_pada"?: string,"email": string,"kedaluwarsa": string,"kode_hash": string,"percobaan"?: number,"user_id": string
+                  }
+                  Update: {
+                    "dibuat_pada"?: string,"email"?: string,"kedaluwarsa"?: string,"kode_hash"?: string,"percobaan"?: number,"user_id"?: string
+                  }
+                  Relationships: [
+                    
+                  ]
                 },"jabatan_komisi": {
                   Row: {
                     "created_at": string,"id": string,"nama": string,"sort_order": number,"tunggal": boolean
@@ -969,6 +982,11 @@ isOneToOne: false
               "nama_pemilih": string,"waktu": string
             }[]
                            },
+"cari_akun_portal":
+{ Args: { "p_email"?: string,"p_username"?: string }; Returns: {
+              "email": string,"terhubung_jemaat": boolean,"user_id": string,"username": string
+            }[]
+                           },
 "commit_impor_peserta":
 { Args: { "p_payload": Json,"p_pemilihan_id": string }; Returns: {
               "jumlah_akun": number,"jumlah_baru": number,"jumlah_cocok": number,"jumlah_dikeluarkan": number,"jumlah_peserta": number
@@ -979,6 +997,22 @@ isOneToOne: false
                            },
 "delete_keluarga":
 { Args: { "p_id": string }; Returns: undefined
+                           },
+"email_verifikasi_cek":
+{ Args: { "p_kode_hash": string,"p_user_id": string }; Returns: {
+              "email": string,"sisa": number,"status": string
+            }[]
+                           },
+"email_verifikasi_hapus":
+{ Args: { "p_user_id": string }; Returns: undefined
+                           },
+"email_verifikasi_simpan":
+{ Args: { "p_email": string,"p_kode_hash": string,"p_user_id": string }; Returns: string
+                           },
+"email_verifikasi_status":
+{ Args: { "p_user_id": string }; Returns: {
+              "email": string,"kedaluwarsa": string,"sisa": number
+            }[]
                            },
 "get_my_access":
 { Args: Record<PropertyKey, never>; Returns: {
@@ -1215,6 +1249,9 @@ isOneToOne: false
             }[]
                            },
 "selesai_ganti_password_sementara":
+{ Args: Record<PropertyKey, never>; Returns: undefined
+                           },
+"selesai_reset_password":
 { Args: Record<PropertyKey, never>; Returns: undefined
                            },
 "set_jemaat_keluarga":

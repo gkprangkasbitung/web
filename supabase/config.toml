@@ -105,8 +105,9 @@ openai_api_key = "env(OPENAI_API_KEY)"
 enabled = true
 # Port to use for the email testing server web interface.
 port = 54324
-# Uncomment to expose additional ports for testing user applications that send emails.
-# smtp_port = 54325
+# Exposed so the app's own mail (stage 14f: the Email Pemulihan code, sent with
+# nodemailer through SMTP_HOST/SMTP_PORT) lands in Mailpit too.
+smtp_port = 54325
 # pop3_port = 54326
 # admin_email = "admin@email.com"
 # sender_name = "Admin"
@@ -245,6 +246,12 @@ otp_length = 6
 [auth.email.template.invite]
 subject = "{{ if .Data.portal_jemaat }}Aktivasi Portal Jemaat GKP Rangkasbitung{{ else }}Undangan ke admin GKP Rangkasbitung{{ end }}"
 content_path = "./supabase/templates/invite.html"
+
+# Reset password email (stage 14f, brief §17.5: Lupa Password). Keep it in sync
+# with the production template (Authentication > Emails > Reset Password).
+[auth.email.template.recovery]
+subject = "Atur ulang password Portal Jemaat GKP Rangkasbitung"
+content_path = "./supabase/templates/recovery.html"
 
 # Uncomment to customize notification email template
 # [auth.email.notification.password_changed]

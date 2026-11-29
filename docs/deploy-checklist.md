@@ -1,4 +1,4 @@
-# Deploy checklist: Portal Jemaat and auth settings (stages 11f, 13a, 14a, 14d; jemaat login switched to email + password, follow-up)
+# Deploy checklist: Portal Jemaat and auth settings (stages 11f, 13a, 14a, 14d, 14f; jemaat login switched to email + password, follow-up)
 
 These are settings in the Supabase Dashboard and the hosting environment. The app never changes them from code. Do them before deploying stage 11f, in this order, on the **production** project.
 
@@ -24,20 +24,28 @@ For the first super_admin and the basic invite setup, see `docs/bootstrap-super-
   - an "Akun Jemaat" invite links to `{{ .SiteURL }}/auth/callback?next=/auth/set-password&portal=jemaat&…` — the `portal=jemaat` hint is only so an *expired or reused* link still lands back on `/portal/masuk` instead of `/login`.
 - The `portal_jemaat` metadata flag only picks the wording. Access is decided by the server from the account's roles and its jemaat link.
 
-### Magic Link / Confirm signup templates
+### Reset Password template (stage 14f)
 
-- Not used: sign-up is off, and jemaat sign-in is email + password (no email code). Leave them as they are.
+- Subject: `Atur ulang password Portal Jemaat GKP Rangkasbitung`
+- Body: copy `supabase/templates/recovery.html`. Its link is `{{ .SiteURL }}/auth/callback?next=/auth/reset-password&portal=jemaat&token_hash={{ .TokenHash }}&type=recovery`, built from the Site URL like the invite. **Don't keep Supabase's default body** (`{{ .ConfirmationURL }}`): it hands the session over in the URL fragment, which the app doesn't read, so the link would end on a page saying it is no longer valid.
+- Used only by "Lupa password?" on `/portal/masuk` (§11 below).
+
+### Magic Link / Confirm signup / Change email templates
+
+- Not used: sign-up is off, jemaat sign-in is a password (no email code), and an email pemulihan is verified with the app's own code (§11). Leave them as they are.
 
 ## 4. SMTP
 
 - **Production must use your own SMTP** (Authentication → Emails → SMTP Settings): for example Resend, Postmark, Brevo, Amazon SES, or the domain's mail provider.
 - Supabase's built-in sender is for development only: it sends only a handful of emails per hour, to team addresses only. With it, an invited jemaat might not get their activation email at all.
 - Use a sender address on the church's domain (for example `noreply@<domain>`) with SPF and DKIM set up at the domain's DNS, so invites don't land in Spam.
+- Since stage 14f the **app sends mail too** (the Email Pemulihan code), through the same provider and sender. Set these server-only variables in the hosting environment, with the same values as the Supabase SMTP settings: `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` (for example `GKP Rangkasbitung <noreply@<domain>>`), and `SMTP_SECURE=true` only for port 465. Without them the server still starts, but "Kirim Kode" answers "Kode gagal dikirim…" and the log says `[mail] SMTP_HOST and SMTP_FROM must be set`.
 
 ## 5. Supabase → Authentication → URL Configuration
 
 - **Site URL**: the site's public origin, the same value as the app's `SITE_URL` (for example `https://<domain>`).
-- **Redirect URLs**: `https://<domain>/auth/callback**` must be in the list. The `**` matches `?next=/auth/set-password` with or without `&portal=jemaat`.
+- **Redirect URLs**: `https://<domain>/auth/callback**` must be in the list. The `**` matches `?next=/auth/set-password` (invites) and `?next=/auth/reset-password` (Lupa Password), with or without `&portal=jemaat`.
+- Stage 14f: add `https://<domain>/auth/reset-password` too. The app passes it as `redirectTo` when it asks for a reset email; GoTrue drops a `redirectTo` that isn't listed (falling back to the Site URL) without an error, so leaving it out fails silently. The template above builds its link from the Site URL either way.
 - If there is a preview or staging domain that should accept invites, add its `/auth/callback**` too. Don't add wildcards for other domains.
 
 ## 6. Rate limits
@@ -92,7 +100,7 @@ Check it after deploying:
 - Push migration `0039_portal_username.sql` together with the earlier unpushed ones (0018–0038). It enables the `citext` extension (schema `extensions`), adds `profiles.username` and `profiles.wajib_ganti_password`, a second `auth.users` trigger (`on_auth_user_created_portal`), and the RPCs `siapkan_reset_password` and `selesai_ganti_password_sementara`.
 - **Set `PORTAL_LOGIN_DOMAIN`** (server-only) in the hosting environment, for production and every preview: a subdomain the church controls that has **no mailbox**, for example `masuk.gkprangkasbitung.org`. Username accounts get the auth email `{username}@{PORTAL_LOGIN_DOMAIN}`. The server refuses to start without a valid value (every page then answers 500, and the log names the variable).
   - Don't change it once accounts exist: the stored auth emails keep the old domain, and username login would stop finding them.
-  - Make sure no mail server accepts mail for it (no MX record), so nothing is ever delivered there. Supabase doesn't send mail to these accounts (they are created already confirmed), and there is no "forgot password" for jemaat.
+  - Make sure no mail server accepts mail for it (no MX record), so nothing is ever delivered there. Supabase doesn't send mail to these accounts (they are created already confirmed), and "Lupa password?" (stage 14f) sends nothing to an account still on this domain.
 - Rate limits: see §6.
 
 Check it after deploying:
@@ -102,3 +110,20 @@ Check it after deploying:
 3. `/portal/masuk` with that username and a wrong password, and with a username that doesn't exist: both say "Username atau password salah.". Five wrong passwords in a row, then the right one: "Terlalu banyak percobaan masuk. Coba lagi dalam 15 menit."
 4. Pengguna → the test account → **Reset Password**: a new temporary password shows once; the old one no longer works, and the next login asks for a new password again.
 5. Log Aktivitas shows "Membuat akun username …", "Login ke Portal Jemaat", "Mengganti password sementara", "Mereset password akun …", and no password anywhere. Delete the test account afterwards.
+
+## 11. Account security: Ganti Password, Email Pemulihan, Lupa Password, account export (stage 14f)
+
+- Push migration `0042_portal_keamanan_akun.sql` together with the earlier unpushed ones (0018–0041). It adds `email_verifikasi` (no API privilege at all; reached only through four `service_role` functions), `cari_akun_portal` (service_role only), `selesai_reset_password` (authenticated), and four throttle buckets.
+- Set the `SMTP_*` variables (§4).
+- Supabase → Authentication → Emails → **Reset Password**: the subject and body from §3.
+- Supabase → Authentication → URL Configuration: add `https://<domain>/auth/reset-password` (§5).
+- Supabase → Authentication → Providers → Email: leave **Secure password change** off. Ganti Password re-checks the current password itself; with it on, GoTrue asks for a reauthentication code by email, which a username account (no mailbox) can never receive.
+- Optional, recommended: Supabase → Authentication → Emails → SMTP → keep "Rate limit for sending emails" high enough for the reset emails (each identifier may ask once a minute and 3 times an hour, each IP 10 times an hour; the app's own limits).
+
+Check it after deploying:
+
+1. Sign in to the Portal Jemaat with a test username account → Akun Saya → **Ganti Password**: a wrong current password says "Password saat ini salah."; the right one says "Password berhasil diganti. Perangkat lain sudah dikeluarkan.", and the account is signed out on a second device you had open.
+2. **Email Pemulihan**: an address you can read + the current password → "Kirim Kode". The email "Kode verifikasi email Portal Jemaat GKP Rangkasbitung" arrives (check Spam); the code sets the address. Keluar, then sign in with the username (still works) and on the "Email & password" tab with that address.
+3. Keluar → `/portal/masuk` → **Lupa password?** → the username: "Jika akun Anda memiliki email pemulihan, tautan reset telah dikirim. Jika belum, hubungi panitia." The email "Atur ulang password Portal Jemaat GKP Rangkasbitung" arrives; its link opens "Atur Ulang Password" on `https://<domain>`; a new password lands on `/jemaat`. The same page with a username that has no email pemulihan, and with one that doesn't exist, shows the same sentence, and nothing arrives anywhere.
+4. Pemilihan → a draft election with an import → create accounts (or "Reset password akun yang belum pernah login") → **Unduh Excel** and **Unduh PDF**: each has a warning line, one sheet / section per wilayah, and a password such as `00123456` stays `00123456` in Excel. Log Aktivitas shows "Mengekspor daftar akun pemilihan "…" (N akun, format Excel)" and no names or passwords.
+5. Log Aktivitas shows "Mengganti password", "Mengirim kode verifikasi email pemulihan ke …", "Memasang email pemulihan …", "Mengatur ulang password lewat email", and never a password or a code. Delete the test account afterwards.

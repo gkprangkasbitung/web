@@ -1,0 +1,12 @@
+<!-- Reset password email (brief §17.5, stage 14f: Lupa Password). The same
+     template goes into the Supabase Dashboard for production:
+     Authentication > Emails > Reset Password. Like the invite, the link is
+     built from the project's Site URL, never from the redirectTo the app
+     sends, so a request can't point it at another domain. /auth/callback
+     verifies token_hash (type recovery), then opens /auth/reset-password;
+     a failed or expired link lands on /portal/masuk?error=tautan. -->
+<h2>Atur ulang password Portal Jemaat</h2>
+<p>Ada permintaan untuk mengatur ulang password akun Portal Jemaat GKP Rangkasbitung yang memakai email {{ .Email }}.</p>
+<p>Klik tautan di bawah ini dalam 1 jam, lalu buat password baru:</p>
+<p><a href="{{ .SiteURL }}/auth/callback?next=/auth/reset-password&amp;portal=jemaat&amp;token_hash={{ .TokenHash }}&amp;type=recovery">Atur ulang password</a></p>
+<p>Kalau Anda tidak meminta ini, abaikan email ini. Password Anda tidak berubah.</p>

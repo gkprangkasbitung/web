@@ -9,6 +9,7 @@ import { requirePermissionApi, type AuthUser } from "@/lib/auth/session";
 import { loadAkunImpor } from "@/lib/pemilihan/admin-data";
 import {
   AKUN_BATCH,
+  eksporAkunInputSchema,
   prosesAkunInputSchema,
   resetAkunInputSchema,
   ringkasAkun,
@@ -295,4 +296,28 @@ export async function resetAkunRoute(request: Request, context: RouteContext): P
   }
   if (result.akun.length === 0) return noStore(fail(result.gagal[0]?.error ?? GENERIC_ERROR, 400));
   return noStore(ok(result));
+}
+
+/**
+ * POST /api/admin/pemilihan/[id]/akun/ekspor (pemilihan:update), body
+ * `{ format, jumlah }`: logs that the page exported its account list
+ * (brief §18.8). The file itself is made in the browser from the batch
+ * responses; this request carries no name, username, or password, and
+ * the server has none to send back.
+ */
+export async function eksporAkunRoute(request: Request, context: RouteContext): Promise<NextResponse> {
+  const auth = await requirePermissionApi("pemilihan", "update");
+  if (!auth.ok) return auth.response;
+  const params = idParams.safeParse(await context.params);
+  if (!params.success) return fail(NOT_FOUND, 404);
+  const body = await parseBody(request, eksporAkunInputSchema);
+  if (!body.ok) return body.response;
+  const pemilihan = await namaPemilihan(auth.supabase, params.data.id);
+  if (pemilihan instanceof NextResponse) return pemilihan;
+  await log(
+    auth.supabase,
+    auth.user,
+    `Mengekspor daftar akun pemilihan ${quote(pemilihan.nama)} (${body.data.jumlah} akun, format ${body.data.format === "xlsx" ? "Excel" : "PDF"})`,
+  );
+  return noStore(ok({ dicatat: true }));
 }

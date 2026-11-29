@@ -1,21 +1,14 @@
 "use server";
 
 import { redirect } from "next/navigation";
-import { z } from "zod";
 
 import { logActivity } from "@/lib/activity-log";
 import { isJemaat, PASSWORD_SEMENTARA_KEDALUWARSA, passwordSementaraKedaluwarsa } from "@/lib/auth/portal";
 import { getAuthenticatedUser } from "@/lib/auth/session";
+import { passwordBaruSchema } from "@/lib/password-rules";
 import { createClient } from "@/lib/supabase/server";
 
 export type GantiPasswordState = { error: string | null };
-
-const passwordSchema = z
-  .object({
-    password: z.string().min(8, "Password minimal 8 karakter.").max(72, "Password maksimal 72 karakter."),
-    confirm: z.string(),
-  })
-  .refine((value) => value.password === value.confirm, { message: "Konfirmasi password tidak sama." });
 
 /**
  * The forced change after a temporary password (brief §18.7): the new
@@ -34,9 +27,10 @@ export async function gantiPasswordSementara(
   // Checked before the password is touched: an expired temporary password can't be replaced from here (§18.8).
   if (passwordSementaraKedaluwarsa(user)) return { error: PASSWORD_SEMENTARA_KEDALUWARSA };
 
-  const parsed = passwordSchema.safeParse({
-    password: formData.get("password") ?? "",
-    confirm: formData.get("confirm") ?? "",
+  // The same rules as Ganti Password and the email reset (§17.5).
+  const parsed = passwordBaruSchema(user.username).safeParse({
+    password: String(formData.get("password") ?? ""),
+    confirm: String(formData.get("confirm") ?? ""),
   });
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Password tidak valid." };
 

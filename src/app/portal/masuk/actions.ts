@@ -16,11 +16,14 @@ import { safeNextPath } from "@/lib/auth/safe-next";
 import { loadAuthUser } from "@/lib/auth/session";
 import { portalAuthEmail } from "@/lib/portal-login-domain";
 import { normalizeUsername, usernameError } from "@/lib/portal-username";
+import { cariAkunPortal } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 
 import { type CaraMasuk, LOGIN_COPY } from "./cara-masuk";
 
 export type PortalLoginState = { error: string | null; cara: CaraMasuk; username: string; email: string };
+
+const UNAVAILABLE = "Gagal masuk. Coba lagi beberapa saat lagi.";
 
 const NOT_JEMAAT = "Akun ini belum terhubung ke data jemaat. Hubungi sekretariat untuk aktivasi Portal Jemaat.";
 
@@ -47,8 +50,9 @@ async function padSince(started: number): Promise<void> {
  * accounts made by the secretariat, whose real email isn't known) or an
  * email, and a password.
  *
- * A username is mapped to its internal auth email here on the server; the
- * browser never sees that address. A username that doesn't exist, a
+ * A username is mapped to the account's current auth email here on the
+ * server (its internal address, or its email pemulihan, §17.5); the browser
+ * never sees that address. A username that doesn't exist, a
  * malformed one, and a wrong password all answer "Username atau password
  * salah." after the same minimum time, and all count against the same
  * throttle (per account and per IP), so none of them can be told apart.
@@ -72,17 +76,38 @@ export async function portalLogin(_previous: PortalLoginState, formData: FormDat
   });
   if (!parsed.success) return { error: copy.required, ...echo };
 
-  // The username's internal email, or the email as typed. A username that
-  // can't exist still gets a subject, so it is throttled like any other.
+  // The account's current auth email is looked up on the server (§17.5: a
+  // username account may have an email pemulihan by now) and never returned
+  // to the browser. The throttle subject stays the username's internal
+  // email whichever tab is used, so the email tab can't get around a
+  // username lockout. A username that can't exist, or an account that
+  // doesn't, still gets a subject and a sign-in attempt, so it is throttled
+  // and answered like any other.
   const username = cara === "username" ? normalizeUsername(identifier) : null;
   const wellFormed = username === null || usernameError(username) === null;
-  const authEmail =
-    username === null ? identifier.toLowerCase() : wellFormed ? portalAuthEmail(username) : `invalid:${username}`;
+  let authEmail: string;
+  let throttleKey: string;
+  try {
+    if (username === null) {
+      authEmail = identifier.toLowerCase();
+      const akun = await cariAkunPortal({ email: authEmail });
+      throttleKey = akun?.username ? portalAuthEmail(akun.username) : authEmail;
+    } else if (wellFormed) {
+      throttleKey = portalAuthEmail(username);
+      authEmail = (await cariAkunPortal({ username }))?.email ?? throttleKey;
+    } else {
+      authEmail = throttleKey = `invalid:${username}`;
+    }
+  } catch (lookupError) {
+    console.error("[portal-login]", lookupError instanceof Error ? lookupError.message : "account lookup failed");
+    await padSince(started);
+    return { error: UNAVAILABLE, ...echo };
+  }
 
   const supabase = await createClient();
   const ip = await getClientIp();
 
-  const wait = await loginWait(supabase, authEmail, ip);
+  const wait = await loginWait(supabase, throttleKey, ip);
   if (wait > 0) {
     await padSince(started);
     return { error: waitMessage(wait), ...echo };
@@ -96,7 +121,7 @@ export async function portalLogin(_previous: PortalLoginState, formData: FormDat
       await padSince(started);
       return { error: "Terlalu banyak percobaan masuk. Coba lagi beberapa saat lagi.", ...echo };
     }
-    await recordLoginFailure(supabase, authEmail, ip);
+    await recordLoginFailure(supabase, throttleKey, ip);
     await padSince(started);
     return { error: copy.wrong, ...echo };
   }

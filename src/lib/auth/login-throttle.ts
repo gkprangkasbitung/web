@@ -10,8 +10,10 @@ import type { ServerSupabase } from "@/lib/supabase/server";
  *
  * - `login_fail_akun`: 5 wrong passwords per 15 minutes per account, then
  *   locked until the oldest of them is 15 minutes old. The subject is the
- *   auth email, so both tabs count together (a username maps to its internal
- *   email first). An account that doesn't exist counts exactly the same way.
+ *   username's internal email for a username account (whichever tab, and
+ *   even after it gets an email pemulihan, stage 14f), else the email, so
+ *   both tabs count together. An account that doesn't exist counts exactly
+ *   the same way.
  * - `login_fail_ip`: 30 wrong passwords per 15 minutes per IP. Supabase sees
  *   every sign-in from the app server's IP, so this is the only per-visitor
  *   limit.
@@ -27,15 +29,15 @@ function digest(prefix: string, value: string): string {
   return createHash("sha256").update(`${prefix}:${value}`).digest("hex");
 }
 
-function subjects(authEmail: string, ip: string | null): string[] {
-  return [digest("akun", authEmail.toLowerCase()), digest("ip", ip ?? "unknown")];
+function subjects(accountKey: string, ip: string | null): string[] {
+  return [digest("akun", accountKey.toLowerCase()), digest("ip", ip ?? "unknown")];
 }
 
 /** Seconds until another try is allowed for this account and IP; 0 = now. */
-export async function loginWait(supabase: ServerSupabase, authEmail: string, ip: string | null): Promise<number> {
+export async function loginWait(supabase: ServerSupabase, accountKey: string, ip: string | null): Promise<number> {
   const { data, error } = await supabase.rpc("auth_throttle", {
     p_buckets: [...BUCKETS],
-    p_subjects: subjects(authEmail, ip),
+    p_subjects: subjects(accountKey, ip),
     p_record: false,
   });
   if (error || typeof data !== "number") {
@@ -46,10 +48,10 @@ export async function loginWait(supabase: ServerSupabase, authEmail: string, ip:
 }
 
 /** Counts one wrong password against the account and the IP. */
-export async function recordLoginFailure(supabase: ServerSupabase, authEmail: string, ip: string | null): Promise<void> {
+export async function recordLoginFailure(supabase: ServerSupabase, accountKey: string, ip: string | null): Promise<void> {
   const { error } = await supabase.rpc("auth_throttle", {
     p_buckets: [...BUCKETS],
-    p_subjects: subjects(authEmail, ip),
+    p_subjects: subjects(accountKey, ip),
     p_record: true,
   });
   if (error) console.error("[login-throttle] record failed:", error.code);

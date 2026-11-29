@@ -334,6 +334,18 @@ export const resetAkunInputSchema = z.strictObject(
   { error: INVALID },
 );
 
+/**
+ * POST /api/admin/pemilihan/[id]/akun/ekspor: only that an export happened
+ * (format and count) for the activity log; never its contents (§18.8).
+ */
+export const eksporAkunInputSchema = z.strictObject(
+  {
+    format: z.enum(["xlsx", "pdf"], { error: INVALID }),
+    jumlah: z.number({ error: INVALID }).int(INVALID).min(1, INVALID).max(10_000, INVALID),
+  },
+  { error: INVALID },
+);
+
 /** Resolving one imported row; an omitted field stays as it is. */
 export const perbaruiBarisInputSchema = z
   .strictObject(

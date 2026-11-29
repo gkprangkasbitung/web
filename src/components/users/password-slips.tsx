@@ -6,6 +6,7 @@ import { createPortal } from "react-dom";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { kelompokkanAkun } from "@/lib/akun-ekspor";
 import { formatTimestamp } from "@/lib/dates";
 
 /** One account's login details, as the server returned them once (brief §18.7). */
@@ -20,19 +21,9 @@ export type SlipAccount = {
   kelompok?: string | null;
 };
 
-const TANPA_KELOMPOK = "Tanpa kelompok";
-
-/** Slips per sheet/wilayah, each sorted by name (brief §18.8). */
+/** Slips per sheet/wilayah, each sorted by name (brief §18.8); the same grouping as the Excel/PDF export. */
 export function kelompokkanSlip(accounts: readonly SlipAccount[]): { kelompok: string; accounts: SlipAccount[] }[] {
-  const groups = new Map<string, SlipAccount[]>();
-  for (const account of accounts) {
-    const key = account.kelompok || TANPA_KELOMPOK;
-    groups.set(key, [...(groups.get(key) ?? []), account]);
-  }
-  const collator = new Intl.Collator("id", { sensitivity: "base", numeric: true });
-  return [...groups.entries()]
-    .sort(([a], [b]) => (a === TANPA_KELOMPOK ? 1 : b === TANPA_KELOMPOK ? -1 : collator.compare(a, b)))
-    .map(([kelompok, list]) => ({ kelompok, accounts: [...list].sort((x, y) => collator.compare(x.nama, y.nama)) }));
+  return kelompokkanAkun(accounts);
 }
 
 const subscribe = () => () => {};

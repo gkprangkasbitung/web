@@ -8,6 +8,7 @@ import { portalButtonClass, portalInputClass } from "@/components/portal/portal-
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { PASSWORD_HINT } from "@/lib/password-rules";
 
 import { gantiPasswordSementara, type GantiPasswordState } from "./actions";
 
@@ -38,7 +39,7 @@ export function GantiPasswordForm() {
           className={portalInputClass}
         />
         <p id="password-hint" className="text-sm text-muted-foreground">
-          Minimal 8 karakter, berbeda dari password sementara.
+          {PASSWORD_HINT} Harus berbeda dari password sementara.
         </p>
       </div>
       <div className="flex flex-col gap-2">

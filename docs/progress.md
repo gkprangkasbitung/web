@@ -29,7 +29,7 @@
 - [x] 14b. Pemilihan: CMS panitia — kelola, impor, hasil live, bantu memilih, berita acara (§18.4–18.5)
 - [x] 14c. Pemilihan: surat suara + hasil di Portal Jemaat (§18.3, §18.6)
 - [x] 14e. Impor peserta dengan pembuatan jemaat + akun portal otomatis (§18.8)
-- [ ] 14f. Ekspor daftar akun (Excel/PDF) + ganti password, email pemulihan, lupa password (§17.5, §18.8)
+- [x] 14f. Ekspor daftar akun (Excel/PDF) + ganti password, email pemulihan, lupa password (§17.5, §18.8)
 
 ## Notes / decisions
 
@@ -2164,3 +2164,62 @@ No migration, no new dependency. Everything reads and writes through stage 14a's
 - Local stack: 0041 applied with `migration up --local`; later edits (clock timestamps, the belum-login criterion) applied to the local database by hand with psql exactly as written in the file. `pnpm` is still broken here; commands ran from `node_modules/.bin` with a throwaway `pnpm` shim for the integration harness. No leftover rows after the runs (checked).
 - **Not verified yet**: an actual browser (no browser tool in this session): the preview with hundreds of rows, the selects at 360px and in both themes, keyboard use of the decision lists, the printed slips (one sheet per page, black on white), and the leave warning during a run. Production (push) is manual.
 
+
+### Stage 14f (Ekspor daftar akun + keamanan akun Portal Jemaat), 2026-11-29
+
+**Before deploying to production**
+
+- Push migration `0042_portal_keamanan_akun.sql` together with 0018–0041.
+- New server-only env: `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`, `SMTP_SECURE` (same provider/sender as Supabase Auth's SMTP). Locally: `SMTP_HOST=127.0.0.1`, `SMTP_PORT=54325`, `SMTP_FROM=…` in `.env.local` (not changed by me) — Mailpit's SMTP port is now exposed in `supabase/config.toml`.
+- Supabase Dashboard: the Reset Password template (subject + `supabase/templates/recovery.html`), Redirect URL `https://<domain>/auth/reset-password`, "Secure password change" off. All in `docs/deploy-checklist.md` §3–§5 and §11.
+- New dependencies (pinned, older than two weeks): `nodemailer` 10.5.0 (ships its own types, no deps), `pdf-lib` 1.17.1. Installed with `npx pnpm@11.28.4`; only `pnpm-lock.yaml` changed (`package-lock.json` untouched, as in earlier stages).
+
+**Conflicts with the brief, resolved (brief updated)**
+
+- §15 said "No forgot password page for jemaat"; §17.5 and this stage's instructions add one. §15 now points at §17.5.
+- §17.5's Email Pemulihan asks for "email + current password"; the stage prompt didn't mention the password. Followed the brief: sending a code needs the current password.
+- The prompt names the batch fields `{nama, username, password_sementara, berlaku_sampai, kelompok}`. The responses already carried these per batch as `AkunSlip` (`password`, `berlakuSampai`, camelCase like every other response), so the names were kept rather than breaking 14e's clients and tests.
+- The prompt's "login kode email juga jalan": email-code login was removed in the 10-18 follow-up (14d kept the "Email & password" tab), so the test covers the email tab with the new address.
+
+**Decisions made during the stage (no question; recorded in the brief)**
+
+- **The verification table has no API privilege at all**; the server reaches it through four `service_role` definer functions. Functions callable by `authenticated` would let a jemaat store a code they chose and then "verify" any address. This extends brief §3's service-role list (also: `updateUserById` for the email, and `cari_akun_portal`).
+- **Code digest**: SHA-256 of `email-pemulihan:{user_id}:{code}`, computed in the app, so the code never reaches Postgres (not even as an RPC parameter that a statement log could keep).
+- **"Email sudah dipakai akun lain." only after the right code**, so the form can't be used to probe addresses. GoTrue answers a taken address with a bare 500 "Error updating user" (probed), so the server checks with `cari_akun_portal` before and after the update.
+- **Staff accounts (also a jemaat) can't change their email from the portal** (managed in Pengguna, like Hapus Akun). Ganti Password is open to them.
+- **Lupa Password sends only to accounts linked to a jemaat** (the portal's population). Note GoTrue's own `/recover` endpoint is reachable with the anon key for any address anyway; `/auth/reset-password` therefore accepts any recovery session and sends the account to its own home.
+- **Recovery sessions carry amr method `otp`, not `recovery`** (probed against local GoTrue; it survives a refresh). `selesai_reset_password()` and the page accept `otp`/`recovery` no older than one hour; a normal password session is refused, so a jemaat can't use it to skip the forced change.
+- **Identical Lupa Password answers**: the answer comes exactly 1.2 s after the request and the lookup + `resetPasswordForEmail` run in `after()`; the test requires 1.19–1.7 s for all four cases.
+- **Reset link**: like the invite, built from the Site URL in the template (`/auth/callback?next=/auth/reset-password&portal=jemaat&token_hash=…&type=recovery`), not `{{ .ConfirmationURL }}`; `safeCallbackPath` accepts `/auth/reset-password`. The `redirectTo` passed is still `/auth/reset-password`, to be allowlisted.
+- **Password rules shared** (`lib/password-rules.ts`) by Ganti Password, the forced change, and the reset; existing messages kept.
+- **Login**: username → the account's current auth email via `cari_akun_portal`; the throttle subject stays the username's internal address on both tabs. A failed lookup answers "Gagal masuk. Coba lagi beberapa saat lagi." (fail closed).
+- **XLSX by hand on PizZip** (like 14b's reader) instead of a spreadsheet library; the 14b reader reads the export back in the tests.
+- **Leave warning** = some passwords on the page not yet in an exported file (or a run in progress). Printing doesn't clear it (no reliable signal).
+- Every successful mutation logs, so sending a code logs too ("Mengirim kode verifikasi email pemulihan ke …", without the code).
+
+**0042 migration**
+
+- `private.auth_throttle_limits` redefined with `password_fail_akun` (5/900 s), `email_verif_kirim` (1/60 s, 5/3600 s), `lupa_password_id` (1/60 s, 3/3600 s), `lupa_password_ip` (10/3600 s); earlier buckets unchanged.
+- `public.email_verifikasi` (PK user_id → auth.users cascade; lowercase email CHECK; kode_hash hex-64 CHECK; percobaan 0–5): RLS on, no policy, every privilege revoked from anon/authenticated/service_role.
+- `email_verifikasi_simpan / _cek / _hapus / _status` (definer, empty search_path, service_role only). `_cek` locks the row: tidak_ada / kedaluwarsa (deleted) / habis / salah (sisa) / cocok (deleted, returns the email).
+- `cari_akun_portal(p_username, p_email)` (service_role only): user_id, email, username, terhubung_jemaat.
+- `selesai_reset_password()` (authenticated only): amr check, clears both flags.
+
+**App code**
+
+- `lib/password-rules.ts`, `lib/auth/throttle.ts`, `lib/auth/verify-password.ts` (stateless sign-in check + `resetPasswordForEmail`, implicit flow), `lib/auth/akun-keamanan.ts`, `lib/auth/reset-session.ts`, `lib/mail.ts` (nodemailer, no logging of content), `lib/supabase/admin.ts` (`cariAkunPortal`, `setUserEmail`, `emailVerifikasi`), `isPortalInternalEmail`, `fileStampWib`.
+- `/jemaat/akun`: `actions.ts` (`gantiPasswordAkun`, `emailPemulihan` → kirim / verifikasi / hapus), `components/jemaat-portal/keamanan-akun.tsx`; a pending code from an earlier visit shows its step on reload.
+- `/portal/lupa-password` (page, form, action, copy), `/auth/reset-password` (page, form, action, copy), "Lupa password?" next to the password label on `/portal/masuk`, `?error=tautan` copy now covers reset links.
+- `portalLogin`: current-email lookup; `login-throttle.ts` takes an account key.
+- Export: `lib/akun-ekspor.ts` (grouping, formula escape, file name, download), `lib/akun-ekspor-xlsx.ts`, `lib/akun-ekspor-pdf.ts`, `components/pemilihan/ekspor-akun-buttons.tsx`, `AkunPortalImpor` (buttons, "N akun belum diekspor", leave warning), `POST /api/admin/pemilihan/[id]/akun/ekspor`. `kelompokkanSlip` now delegates to `kelompokkanAkun`.
+- `supabase/config.toml` (Mailpit SMTP port, recovery template), `supabase/templates/recovery.html`, `.env.local.example` (SMTP vars), `src/types/database.ts` regenerated.
+
+**Verification (stage 14f)**
+
+- `tsc`, `eslint .` (0 problems), `next build` pass.
+- `pnpm test`: 66 files, 492 tests. New: `akun-ekspor.test.ts` (11: formula escape incl. full-width signs, file name in WIB across midnight, grouping; XLSX read back with 14b's reader — sheets per kelompok, warning, header, `00123456` intact; every cell `t="inlineStr"` with numFmt 49, no `<f>`/`<v>`; `=HYPERLINK(...)` escaped; sheet-name rules; control characters; PDF text extracted from the inflated streams: title, columns, groups, each password twice (table + slip), hand-over line per slip, WIB date, login URL, notice, page footer; non-WinAnsi names), `password-rules.test.ts` (4), `akun-portal-impor.test.tsx` (2: Excel/PDF blobs built in the browser, the log request carries exactly `{format, jumlah}` and no name/username/password, the leave warning before and not after the export, no `Storage.setItem`).
+- `pnpm test:db`: 28 files, 1210 tests. New `portal_keamanan_akun.test.sql` (51): catalog/grants (no table privilege for any API role incl. service_role; functions service_role only; authenticated refused over SQL), a plain code refused by the CHECK, 15-minute validity, 4 wrong → sisa, 5th → habis, right code after that still habis, attempts never past 5, a new code resets, cocok once then tidak_ada, expired refused and deleted, lookup by username/email (any case) and after an email change, `selesai_reset_password` refused for a password session / an hour-old link / malformed amr and allowed for a fresh link (clears an expired temporary password's flags), the buckets.
+- `pnpm test:integration`: 23 files, 290 tests, all pass. New `portal-keamanan-akun.test.ts` (17) against the real GoTrue, Postgres, and Mailpit, covering every item of the stage's test list: wrong current password ×5 (each ≥ 800 ms) then locked even with the right one; rule refusals; a right change → this device stays, the other device's session and refresh token are dead, flags cleared, log, old password refused, new one works; Email Pemulihan refusals (wrong password, internal domain, malformed), code from Mailpit, DB row has only the digest, resend limited, 4× "Sisa N", 5th → "Kode salah 5 kali. Minta kode baru." and the right code still refused, expired refused, the right code sets a confirmed auth email + profiles.email + logs; username login (any case) and email login work afterwards, the internal address no longer does; another account's address → "Email sudah dipakai akun lain." with nothing changed; removal; staff refused; Lupa Password for no email / email / unknown username / unknown email → deep-equal answers in 1.19–1.7 s, Mailpit has the reset mail only for the account with an email; per-identifier limit; the link → `/auth/reset-password`, common password refused, new one set, flags cleared, other session dead, logged, the link works once; a password session can't reset; export route 403 for a viewer, extra body keys refused, the log line; a reset password not in any later response nor in a full `pg_dump`; no password or code in `activity_logs`, the console, or the db/auth/rest container logs.
+- Mutation checks: writing the raw name into the XLSX failed the escape test; not recording a wrong current password failed the lockout test. Both restored and re-run green.
+- Local stack: 0042 applied with `migration up --local`; `supabase stop && start` for the config changes (data kept). `pnpm` is still broken here; commands ran from `node_modules/.bin` with a throwaway `pnpm` shim.
+- **Not verified yet**: an actual browser (no browser tool in this session): the Akun Saya forms at 360px and both themes, iOS/Android one-time-code autofill, the downloads in Safari/Chrome on a phone, opening the .xlsx in Excel/LibreOffice/Google Sheets (verified only by reading it back and by its XML), and printing the PDF (its pages were rendered to images here and looked right). Real delivery through production SMTP can't be tested locally.

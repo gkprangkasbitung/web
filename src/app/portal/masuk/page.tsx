@@ -70,8 +70,8 @@ export default async function PortalMasukPage({
       </nav>
       {error === "tautan" && (
         <PortalAlert tone="info">
-          Tautan aktivasi tidak valid atau sudah kedaluwarsa. Masuk di bawah ini, atau minta undangan baru ke
-          sekretariat.
+          Tautan tidak valid atau sudah kedaluwarsa. Masuk di bawah ini, minta tautan reset password yang baru lewat
+          &quot;Lupa password?&quot;, atau hubungi sekretariat.
         </PortalAlert>
       )}
       <PortalLoginForm key={cara} next={next} cara={cara} />

@@ -36,3 +36,12 @@ export function portalLoginDomain(): string {
 export function portalAuthEmail(username: string): string {
   return `${username}@${portalLoginDomain()}`;
 }
+
+/**
+ * Whether an auth email is a username account's internal address (no
+ * mailbox): Lupa Password sends nothing to it, and Akun Saya shows such an
+ * account as having no email pemulihan (§17.5).
+ */
+export function isPortalInternalEmail(email: string): boolean {
+  return email.trim().toLowerCase().endsWith(`@${portalLoginDomain()}`);
+}

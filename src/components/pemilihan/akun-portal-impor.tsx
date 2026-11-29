@@ -24,13 +24,14 @@ import {
   type RingkasanAkun,
 } from "@/lib/pemilihan/admin-types";
 
+import { EksporAkunButtons } from "./ekspor-akun-buttons";
 import { usePeringatanKeluar } from "./use-peringatan-keluar";
 
 /** A pause between two batches (each one already paces its accounts). */
 const JEDA_BATCH_MS = 500;
 
 const PESAN_KELUAR =
-  "Password sementara di halaman ini belum tentu sudah dicetak dan akan hilang jika Anda meninggalkan halaman. Tetap tinggalkan halaman?";
+  "Ada password sementara yang belum diekspor (Excel/PDF). Password itu akan hilang jika Anda meninggalkan halaman. Tetap tinggalkan halaman?";
 
 export type AkunPortalImporHandle = { mulai: () => void };
 
@@ -54,12 +55,16 @@ function toSlip(akun: AkunSlip): SlipAccount {
  * accounts that never signed in. The run goes batch by batch from this page;
  * its state lives in the database, so closing the page only pauses it.
  *
- * The temporary passwords of this page's batches are kept in memory only,
- * for the slips (per sheet, by name). Nothing is stored; leaving the page
- * loses them, and the fix is the bulk reset, never showing them again.
+ * The temporary passwords of this page's batches are kept in memory only
+ * (React state: no localStorage, sessionStorage, IndexedDB, or server),
+ * for the slips (per sheet, by name) and the Excel/PDF export (stage 14f).
+ * Nothing is stored; leaving the page loses them (the page warns while some
+ * aren't exported yet), and the fix is the bulk reset, never showing them
+ * again.
  */
 export function AkunPortalImpor({
   pemilihanId,
+  pemilihanNama,
   rows,
   proses,
   masaBerlakuHari,
@@ -67,6 +72,8 @@ export function AkunPortalImpor({
   ref,
 }: {
   pemilihanId: string;
+  /** For the export's file name and title. */
+  pemilihanNama: string;
   rows: readonly AkunImporRow[];
   proses: ProsesAkun;
   masaBerlakuHari: number;
@@ -82,6 +89,9 @@ export function AkunPortalImpor({
   const [error, setError] = useState<string | null>(null);
   const [resetDaftar, setResetDaftar] = useState<AkunBelumLogin[] | null>(null);
   const [confirmTutup, setConfirmTutup] = useState(false);
+  // How many of `slips` (always appended to, so a prefix) were in the last exported file.
+  const [diekspor, setDiekspor] = useState(0);
+  const belumDiekspor = slips.length - diekspor;
 
   useEffect(() => {
     mounted.current = true;
@@ -90,7 +100,7 @@ export function AkunPortalImpor({
     };
   }, []);
 
-  usePeringatanKeluar(slips.length > 0 || running !== null, PESAN_KELUAR);
+  usePeringatanKeluar(belumDiekspor > 0 || running !== null, PESAN_KELUAR);
 
   const ringkasan = running && ringkasanLive ? ringkasanLive : ringkasAkun(rows);
   const gagal = rows.filter((row) => row.status === "gagal");
@@ -260,11 +270,21 @@ export function AkunPortalImpor({
               <div className="flex flex-col gap-1">
                 <h3 className="text-sm font-semibold">Password sementara ({slips.length} akun)</h3>
                 <p className="text-sm text-muted-foreground">
-                  Tidak disimpan di mana pun. Cetak slip sekarang (per sheet/wilayah, urut nama). Kalau halaman ini tertutup sebelum
-                  dicetak, pakai &quot;Reset password akun yang belum pernah login&quot;.
+                  Tidak disimpan di mana pun. Unduh Excel/PDF atau cetak slip sekarang (per sheet/wilayah, urut nama). Kalau halaman
+                  ini tertutup sebelum diekspor, pakai &quot;Reset password akun yang belum pernah login&quot;. Hapus file setelah slip
+                  diserahkan.
+                </p>
+                <p className="text-sm font-medium" aria-live="polite">
+                  {belumDiekspor > 0 ? `${belumDiekspor} akun belum diekspor.` : "Semua akun di daftar ini sudah diekspor."}
                 </p>
               </div>
               <div className="flex flex-wrap gap-2">
+                <EksporAkunButtons
+                  accounts={slips}
+                  pemilihanId={pemilihanId}
+                  pemilihanNama={pemilihanNama}
+                  onDiekspor={(jumlah) => setDiekspor((current) => Math.max(current, jumlah))}
+                />
                 <PrintSlipsButton accounts={slips} perKelompok label="Cetak Slip" />
                 <Button type="button" variant="outline" onClick={() => setConfirmTutup(true)} disabled={running !== null}>
                   Selesai
@@ -288,9 +308,12 @@ export function AkunPortalImpor({
         open={confirmTutup}
         onOpenChange={setConfirmTutup}
         title="Tutup password sementara?"
-        description="Setelah ditutup, password sementara tidak bisa ditampilkan lagi. Kalau slip belum dicetak, password harus direset ulang."
+        description="Setelah ditutup, password sementara tidak bisa ditampilkan lagi. Kalau belum diekspor atau dicetak, password harus direset ulang."
         confirmLabel="Tutup"
-        onConfirm={() => setSlips([])}
+        onConfirm={() => {
+          setSlips([]);
+          setDiekspor(0);
+        }}
       />
     </Card>
   );

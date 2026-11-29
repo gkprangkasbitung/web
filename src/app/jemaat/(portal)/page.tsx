@@ -4,10 +4,13 @@ import Link from "next/link";
 
 import { ActivityGrid } from "@/components/public/activity-grid";
 import { PelayananList } from "@/components/jemaat-portal/pelayanan-list";
+import { PemilihanKartu } from "@/components/jemaat-portal/pemilihan-kartu";
 import { EyebrowHeading } from "@/components/public/public-shell";
 import { displayName, requireJemaat } from "@/lib/auth/session";
 import { formatDateLong, weekContaining } from "@/lib/dates";
 import { loadMyJemaat } from "@/lib/jemaat-portal";
+import { loadPemilihanAktifSaya } from "@/lib/pemilihan/data";
+import type { PemilihanSaya } from "@/lib/pemilihan/types";
 import { loadPelayananSaya, PortalError } from "@/lib/portal/data";
 import { loadKegiatanMendatangList, type KegiatanItem } from "@/lib/public/site-content";
 import { loadLatestPublicWarta, type PublicWartaListItem } from "@/lib/public-site";
@@ -45,7 +48,8 @@ function WartaCard({ warta }: { warta: PublicWartaListItem | null }) {
 
 /**
  * Portal Jemaat Beranda (brief §17.3): greeting, this week's own schedule
- * (Minggu–Sabtu, matching Jadwal Ibadah's "minggu ini"), the latest
+ * (Minggu–Sabtu, matching Jadwal Ibadah's "minggu ini"), the "Pemilihan
+ * Majelis" card while an election concerns the caller (stage 14c), the latest
  * published warta, and 3 upcoming kegiatan — the same public functions the
  * public site already uses (brief §12.1), read with the anon client since
  * none of this is personal data.
@@ -55,7 +59,7 @@ export default async function JemaatHomePage() {
   const supabase = await createClient();
   const week = weekContaining();
 
-  const [jemaat, pelayananResult, warta, kegiatan] = await Promise.all([
+  const [jemaat, pelayananResult, warta, kegiatan, pemilihan] = await Promise.all([
     loadMyJemaat(supabase),
     loadPelayananSaya(supabase, week.start, week.end).then(
       (data) => ({ data, error: null as string | null }),
@@ -64,6 +68,11 @@ export default async function JemaatHomePage() {
     loadLatestPublicWarta(),
     loadKegiatanMendatangList(3).catch((error: unknown): KegiatanItem[] => {
       console.error("[/jemaat] kegiatan mendatang failed:", error);
+      return [];
+    }),
+    // The card is extra: Beranda still renders if this one call fails.
+    loadPemilihanAktifSaya(supabase).catch((error: unknown): PemilihanSaya[] => {
+      console.error("[/jemaat] pemilihan_aktif_saya failed:", error instanceof Error ? error.name : typeof error);
       return [];
     }),
   ]);
@@ -77,6 +86,8 @@ export default async function JemaatHomePage() {
           Selamat datang, {nama}
         </h1>
       </div>
+
+      <PemilihanKartu list={pemilihan} />
 
       <section aria-labelledby="pelayanan-minggu-ini" className="flex flex-col gap-4">
         <div className="flex flex-col gap-1">

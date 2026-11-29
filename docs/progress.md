@@ -27,7 +27,7 @@
 - [x] 14a. Pemilihan: database, rahasia suara, RPC berikan_suara, berikan_suara_dibantu, hasil (§18.1–18.3, §18.5–18.6)
 - [x] 14d. Akun username Portal Jemaat (§18.7)
 - [x] 14b. Pemilihan: CMS panitia — kelola, impor, hasil live, bantu memilih, berita acara (§18.4–18.5)
-- [ ] 14c. Pemilihan: surat suara + hasil di Portal Jemaat (§18.3, §18.6)
+- [x] 14c. Pemilihan: surat suara + hasil di Portal Jemaat (§18.3, §18.6)
 
 ## Notes / decisions
 
@@ -2065,4 +2065,40 @@ No UI this stage (14b builds the panitia pages, 14c the ballot in the portal). D
 - Local stack: 0040 applied with `migration up --local`; one later change to `pemilihan_peserta_akun` (two more columns) applied by hand with psql exactly as written in the file (drop + create, since the return type changed). `pnpm` is still broken here; commands ran from `node_modules/.bin`, the dependency was added with `npx pnpm@11.28.4`, and the integration harness used a throwaway `pnpm` shim.
 - **Not verified yet**: an actual browser (no browser tool in this session): the pages at 360px and in both themes, keyboard use of the "Selesaikan" dialog and the ballot, the sticky counter while scrolling a long candidate list, and the printed berita acara on paper/PDF. Production (push) is manual.
 - Untouched: `src/components/users/users-manager.tsx` had an uncommitted change before this stage started; it is not part of 14b.
+
+### Stage 14c (Pemilihan: surat suara + hasil di Portal Jemaat), 2026-11-29
+
+No migration, no new dependency. Everything reads and writes through stage 14a's portal functions (`pemilihan_aktif_saya`, `kandidat`, `berikan_suara`, `hasil_pemilihan`) with the jemaat's own session; no service role, no client-side fetch.
+
+**Decisions**
+
+- **The shared ballot (`components/pemilihan/surat-suara.tsx`, 14b) was extended, not forked.** New optional props: `besar` (portal sizing: 48px buttons and search, a ≥56px tap row per candidate, 24px checkbox, the list flowing with the page instead of an inner scroll, so the sticky counter stays in view), `stickyClassName` (the portal passes `top-14 lg:top-0`, under its mobile header), and `peringatanKeluar`. Changes that also reach the panitia's Bantu Memilih, on purpose so both ballots read the same: the warnings are now "Pilih minimal N orang (kurang K)" (amber) and "Batas maksimal N tercapai" (info), inside one `aria-live="polite"` region together with the counter; "Langkah 3 dari 3" on the review step; focus moves to each step's heading; "Ubah" carries a screen-reader suffix with the contest name; the confirmation shows "Penatua: 14 orang, PPJ: 7 orang" (contest name without its parenthetical, from `pemilihan_kontes`), "Suara tidak dapat diubah setelah dikirim.", then the caller's extra text (Bantu: voter + form number), with buttons "Kirim Suara" / "Periksa Lagi" (focus on Periksa Lagi).
+- **`ConfirmDialog` gained `cancelLabel` and `confirmVariant`** (defaults "Batal" and destructive, so every existing caller is unchanged). Sending a vote is final but not destructive, so its button isn't red.
+- **"Already voted" is never an error for the voter.** `kirimSuaraAction` answers PM003 by re-reading `pemilihan_aktif_saya` and returning the recorded time and method, so a double tap, a second tab, or a retry after a lost response all land on the receipt (an assisted voter sees "Suara Anda dicatat oleh panitia pada …").
+- **One send at a time on the client** (a ref, plus the dialog's own pending state); the database's unique key is still the real guard.
+- **Friendly messages** live in `lib/pemilihan/portal.ts` (`pesanSuaraRamah`). Only PM004 keeps the database text (it names the contest and the counts, never a candidate). Errors after which the ballot can't be sent (outside the window, not a voter, unknown election, not linked) switch the page to an information view; the rest keep the confirmation open with the choices.
+- **One rule for "what can this caller do now"** (`keadaanPemilihan`: sudah_memilih, bukan_pemilih, belum_mulai, bisa_memilih, berakhir; window start inclusive, end exclusive like the RPC), used by the Beranda card and the page.
+- **Beranda card** ("Pemilihan Majelis", first section after the greeting) lists elections that are open for the caller to vote in (also before the window starts, without a button), voted ones ("Sudah memilih pada …"), and any whose results the portal may show ("Lihat hasil"). Nothing when none apply; a load failure hides the card and logs only the error name.
+- **Leaving with unsent choices** (`use-peringatan-keluar.ts`): `beforeunload` for reload/close/typed address, and a `confirm()` for in-app links caught in the capture phase before Next's `<Link>`. Not caught: the browser's Back button inside the app (the App Router has no blocking API). Nothing goes to storage.
+- **Receipt wording**: "Terima kasih, suara Anda sudah diterima" + "Suara Anda tercatat pada {formatTimestampLong} WIB." (or the dibantu sentence), and a line that the choices are kept secret and not shown. The ballot page's intro says choices are "dirahasiakan dan tidak dicatat atas nama Anda", not "nobody can see them", because `docs/pemilihan-kerahasiaan.md` documents the direct-database limit.
+- **Brief nit**: §18.3's receipt example "Minggu, 7 Desember 2026" is a Monday; tests use 6 Desember. The brief wasn't changed.
+
+**App code**
+
+- `lib/pemilihan/portal.ts` (client-safe): `keadaanPemilihan`, `suratSuaraPath`, `hasilPortalPath`, `ALASAN_TERMINAL`, `pesanSuaraRamah`.
+- `app/jemaat/(portal)/pemilihan/[id]/actions.ts`: `kirimSuaraAction` (`requireJemaat` → `berikanSuara` from 14a, which validates with Zod and logs `Memberikan suara pada pemilihan "…"`).
+- `app/jemaat/(portal)/pemilihan/[id]/page.tsx`: information pages (tidak tersedia, bukan pemilih, belum dimulai, sudah ditutup), the receipt, or the ballot (`loadKontes` + `loadKandidat`).
+- `app/jemaat/(portal)/pemilihan/[id]/hasil/page.tsx`: `hasil_pemilihan` grouped per contest with 14b's `TabelPeringkat`; empty → "Hasil akan ditampilkan setelah diumumkan."; "Hasil sementara" when the caller's election isn't announced yet; P0002 → 404. The heading uses the election name only when the caller is a peserta (any jemaat may read results).
+- `components/jemaat-portal/`: `surat-suara-portal.tsx`, `pemilihan-info.tsx` (`PemilihanInfo`, `TandaTerimaSuara`, `kalimatTandaTerima`), `pemilihan-kartu.tsx` (`PemilihanKartu`, `pemilihanUntukKartu`). `components/pemilihan/use-peringatan-keluar.ts`.
+- Beranda (`app/jemaat/(portal)/page.tsx`) loads `pemilihan_aktif_saya` alongside its other sections.
+
+**Verification (stage 14c)**
+
+- `tsc`, `eslint .`, and `next build` pass (build with `PORTAL_LOGIN_DOMAIN` inline; `/jemaat/pemilihan/[id]` and `/jemaat/pemilihan/[id]/hasil` are in the route list).
+- `pnpm test`: 61 files, 458 tests. `surat-suara.test.tsx` rewritten (6): Lanjut follows the limits (disabled below min, enabled within, the "kurang" count), at max the rest are aria-disabled and a click changes nothing, unticking re-enables; search; the aria-live region holds counter and warnings; keyboard only (Tab/Space/Enter, focus on each step heading, Ubah returns with choices kept); confirmation summary, text, and initial focus on Periksa Lagi; the leave warning only while something is chosen, removed on unmount, no `localStorage`. New `surat-suara-portal.test.tsx` (5): pressing Kirim Suara twice and double-clicking sends once, then the receipt without any candidate name and focus on its heading; dibantu wording; a recoverable error keeps the dialog and allows a retry; a lost connection keeps the ballot; a terminal error shows the information view. New `lib/pemilihan/portal.test.ts` (4): window edges, precedence, card filter, messages. `bantu-memilih.test.tsx`: confirm button renamed only.
+- `pnpm test:integration`: 21 files, 259 tests, all pass. New `pemilihan-portal.test.ts` (9), real pages and action on the local stack: the card before (Belum memilih, link) and after (Sudah memilih pada …); limits on the page equal `pemilihan_kontes`; candidates sorted ignoring the honorific; a candidate-only peserta, a non-peserta, and a malformed id get information pages, a non-peserta's send → `bukan_pemilih`; 9 Penatua → friendly PM004 and still on step 1; **two simultaneous sends from one voter → both `tercatat` with the same time, `hasil_partisipasi.sudah_memilih = 1`, exactly one ballot's suara rows, one log line**; the receipt page shows no candidate; a third send also answers with the receipt; an assisted vote's page/Beranda/send say "dicatat oleh panitia"; results empty with the switch off, ranked with it on ("Hasil sementara", "Lihat hasil" on Beranda), unknown id 404; after closing, an information page and a late send → `di_luar_jadwal`. Cleanup through psql (no leftovers).
+- Mutation check: disabling the "already voted → receipt" branch in `kirimSuaraAction` failed 3 integration tests; restored, green again.
+- HTTP: `next start` on :3121, both new paths signed out → 307 to `/portal/masuk?next=…`. Server stopped.
+- `pnpm` is still broken here (corepack); commands ran from `node_modules/.bin` with a throwaway `pnpm` shim for the integration harness.
+- **Not verified yet**: an actual browser (no browser tool in this session): 360px layout and the sticky counter under the mobile header while scrolling a long list, both themes (amber/sky/emerald tints), the native leave prompt, focus rings, and a real screen reader announcing the live region. Keyboard use is covered only by the jsdom test above.
 

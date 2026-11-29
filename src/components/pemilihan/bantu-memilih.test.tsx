@@ -96,7 +96,7 @@ describe("BantuMemilih", () => {
     await user.click(screen.getByRole("button", { name: "Kirim Suara" }));
     const dialog = await screen.findByRole("alertdialog");
     expect(dialog).toHaveTextContent("Ibu Pemilih Satu (formulir F-12)");
-    await user.click(within(dialog).getByRole("button", { name: "Ya, kirim suara" }));
+    await user.click(within(dialog).getByRole("button", { name: "Kirim Suara" }));
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
     const [url, init] = fetchMock.mock.calls[0]!;
@@ -115,7 +115,7 @@ describe("BantuMemilih", () => {
     await user.type(screen.getByLabelText(/Nomor formulir/), "F-13");
     fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ data: { waktu: "2026-12-07T03:00:00Z", namaPemilih: "Ibu Pemilih Satu" } }), { status: 200 }));
     await user.click(screen.getByRole("button", { name: "Kirim Suara" }));
-    await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Ya, kirim suara" }));
+    await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Kirim Suara" }));
 
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Suara Ibu Pemilih Satu tercatat (formulir F-13)."));
     expect(refresh).toHaveBeenCalled();

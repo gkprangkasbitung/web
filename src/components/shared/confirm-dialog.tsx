@@ -22,6 +22,10 @@ export type ConfirmDialogProps = {
   /** The consequence of confirming. */
   description?: React.ReactNode;
   confirmLabel?: string;
+  /** The dismiss button's label; it has the initial focus. */
+  cancelLabel?: string;
+  /** "destructive" (default) for deletions; "default" for a final but non-destructive step. */
+  confirmVariant?: "destructive" | "default";
   /**
    * Runs the action. The dialog closes when it resolves; when it rejects the
    * dialog stays open so the caller can show the error (toast) and the user
@@ -31,7 +35,8 @@ export type ConfirmDialogProps = {
 };
 
 /**
- * Confirmation for destructive actions (brief §2). Focus starts on "Batal",
+ * Confirmation for destructive actions (brief §2). Focus starts on the cancel
+ * button ("Batal" by default),
  * and while the action runs the dialog can't be dismissed.
  */
 export function ConfirmDialog({
@@ -40,6 +45,8 @@ export function ConfirmDialog({
   title,
   description = "Tindakan ini tidak bisa dibatalkan.",
   confirmLabel = "Hapus",
+  cancelLabel = "Batal",
+  confirmVariant = "destructive",
   onConfirm,
 }: ConfirmDialogProps) {
   const cancelRef = useRef<HTMLButtonElement>(null);
@@ -71,9 +78,9 @@ export function ConfirmDialog({
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel ref={cancelRef} disabled={pending}>
-            Batal
+            {cancelLabel}
           </AlertDialogCancel>
-          <Button variant="destructive" onClick={confirm} disabled={pending} focusableWhenDisabled>
+          <Button variant={confirmVariant} onClick={confirm} disabled={pending} focusableWhenDisabled>
             {pending && <Loader2Icon aria-hidden className="motion-safe:animate-spin" />}
             {confirmLabel}
           </Button>

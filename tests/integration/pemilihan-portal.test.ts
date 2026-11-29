@@ -9,7 +9,9 @@
  * - Two sends at once from one voter: one vote, both answered with the receipt.
  * - The receipt (mandiri and dibantu) never shows a choice.
  * - /hasil: empty → "Hasil akan ditampilkan setelah diumumkan."; with the
- *   switch on the ranking; an unknown id → 404.
+ *   switch on the ranking; since stage 14e only for the election's voters
+ *   (anyone else, and an unknown id, get "Anda tidak terdaftar sebagai
+ *   pemilih").
  *
  * Votes are final, so afterAll cleans up through psql in the local container.
  */
@@ -202,9 +204,11 @@ describe("before voting", () => {
     expect(await suratSuara(pemilihanId)).toContain("Anda tidak terdaftar sebagai pemilih");
     expect(await beranda()).not.toContain("Pemilihan Majelis");
 
+    // Stage 14e (§18.8): anyone who isn't a voter, and an unknown id, get the same page, without the election's name.
     actAs(luar.session);
-    expect(await suratSuara(pemilihanId)).toContain("Pemilihan tidak tersedia");
-    expect(await suratSuara("bukan-uuid")).toContain("Pemilihan tidak tersedia");
+    expect(await suratSuara(pemilihanId)).toContain("Anda tidak terdaftar sebagai pemilih pada pemilihan ini.");
+    expect(await suratSuara(pemilihanId)).not.toContain(NAMA);
+    expect(await suratSuara("bukan-uuid")).toContain("Anda tidak terdaftar sebagai pemilih pada pemilihan ini.");
     const refused = await kirimSuaraAction(ballot(10, 5));
     expect(refused).toMatchObject({ status: "gagal", reason: "bukan_pemilih", message: "Anda tidak terdaftar sebagai pemilih pada pemilihan ini." });
   });
@@ -277,8 +281,8 @@ describe("voting", () => {
 });
 
 describe("results", () => {
-  it("are empty while the portal may not show them, ranked once the switch is on, and 404 for an unknown id", async () => {
-    actAs(luar.session);
+  it("are empty while the portal may not show them, ranked once the switch is on, and only for the election's voters", async () => {
+    actAs(pemilih.session);
     const hidden = await hasil(pemilihanId);
     expect(hidden).toContain("Hasil akan ditampilkan setelah diumumkan.");
     expect(hidden).not.toContain("Calon Portal");
@@ -288,12 +292,18 @@ describe("results", () => {
     expect(shown).toContain("Penatua");
     expect(shown).toContain("Bpk. Calon Portal 01");
     expect(shown).toContain("Jumlah Suara");
-
-    actAs(pemilih.session);
-    expect(await hasil(pemilihanId)).toContain("Hasil sementara");
+    expect(shown).toContain("Hasil sementara");
     expect(await beranda()).toContain("Lihat hasil");
 
-    await expect(hasil("00000000-0000-4000-8000-000000000000")).rejects.toMatchObject({ digest: "NEXT_HTTP_ERROR_FALLBACK;404" });
+    // Stage 14e (§18.8): not a voter → nothing about the election, the switch notwithstanding; an unknown id the same.
+    for (const session of [luar.session, calonSaja.session]) {
+      actAs(session);
+      const text = await hasil(pemilihanId);
+      expect(text).toContain("Anda tidak terdaftar sebagai pemilih pada pemilihan ini.");
+      expect(text).not.toContain("Calon Portal");
+      expect(await beranda()).not.toContain("Lihat hasil");
+    }
+    expect(await hasil("00000000-0000-4000-8000-000000000000")).toContain("Anda tidak terdaftar sebagai pemilih pada pemilihan ini.");
     must(await svc.from("pemilihan").update({ tampilkan_hasil_saat_berjalan: false }).eq("id", pemilihanId).select("id"));
   });
 });

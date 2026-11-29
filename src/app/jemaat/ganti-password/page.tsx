@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 import { logoutJemaat } from "@/app/jemaat/actions";
 import { PortalFormHeading, PortalSplitLayout } from "@/components/portal/portal-split-layout";
 import { Button } from "@/components/ui/button";
-import { accountLabel } from "@/lib/auth/portal";
+import { accountLabel, PASSWORD_SEMENTARA_KEDALUWARSA, passwordSementaraKedaluwarsa } from "@/lib/auth/portal";
 import { requireJemaatAccount } from "@/lib/auth/session";
 
 import { GantiPasswordForm } from "./ganti-password-form";
@@ -20,6 +20,26 @@ export const metadata: Metadata = { title: "Ganti Password" };
 export default async function GantiPasswordPage() {
   const user = await requireJemaatAccount();
   if (!user.wajibGantiPassword) redirect("/jemaat");
+
+  if (passwordSementaraKedaluwarsa(user)) {
+    return (
+      <PortalSplitLayout
+        variant="jemaat"
+        eyebrow="Portal Jemaat"
+        headline="Password sementara berakhir"
+        description="Minta password sementara yang baru kepada panitia."
+      >
+        <PortalFormHeading title="Tidak bisa melanjutkan">
+          <p role="alert">{PASSWORD_SEMENTARA_KEDALUWARSA}</p>
+        </PortalFormHeading>
+        <form action={logoutJemaat}>
+          <Button type="submit" variant="outline" className="h-11 w-full rounded-full text-base">
+            Keluar
+          </Button>
+        </form>
+      </PortalSplitLayout>
+    );
+  }
 
   return (
     <PortalSplitLayout

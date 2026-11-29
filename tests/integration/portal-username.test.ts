@@ -484,7 +484,13 @@ describe("Reset password (users:update, or pemilihan:update for jemaat-only acco
 
     const result = await reset(panitia, target.id);
     expect(result.status).toBe(200);
-    expect(result.data).toEqual({ nama: jemaat.nama, username, password: expect.stringMatching(/^[a-z2-9]{12}$/) });
+    expect(result.data).toEqual({
+      nama: jemaat.nama,
+      username,
+      password: expect.stringMatching(/^[a-z2-9]{12}$/),
+      // Stage 14e: a temporary password expires (30 days outside an election import).
+      berlakuSampai: expect.any(String),
+    });
 
     const { data: after } = await svc.from("profiles").select("wajib_ganti_password").eq("id", target.id).single();
     expect(after?.wajib_ganti_password).toBe(true);

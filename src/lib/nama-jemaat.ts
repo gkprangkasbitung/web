@@ -53,6 +53,25 @@ export function kataNama(nama: string): string[] {
   return words;
 }
 
+/**
+ * The name a jemaat record created by a Pemilihan import gets (brief §18.8,
+ * stage 14e): honorifics and titles at the front removed, the rest kept as
+ * written (degrees after a comma included). A name that is only an
+ * honorific is kept whole. Mirrors private.pemilihan_nama_jemaat_baru (0041),
+ * which is what the database actually stores; this is for the preview.
+ *
+ *   "Bpk. Yohanes Santoso, S.Th." → "Yohanes Santoso, S.Th."
+ *   "Bpk.Yohanes"                 → "Yohanes"
+ */
+export function namaJemaatBaru(nama: string): string {
+  let rest = nama.trim().replace(/\s+/g, " ");
+  for (;;) {
+    const m = /^([^\s.]+)(\.*)\s*(.*)$/u.exec(rest);
+    if (!m || m[3] === "" || !SAPAAN_DAN_GELAR.has(m[1]!.toLowerCase())) return rest;
+    rest = m[3]!;
+  }
+}
+
 /** Lowercase a–z0–9 only, after removing diacritics (é → e, ñ → n, full-width → ASCII). */
 export function asciiWord(word: string): string {
   return word

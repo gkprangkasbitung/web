@@ -401,6 +401,129 @@ export type PratinjauImpor = {
   baris: BarisImpor[];
 };
 
+// ---------------------------------------------------------------------------
+// The panitia's decisions before committing (brief §18.8, stage 14e)
+// ---------------------------------------------------------------------------
+
+/**
+ * Who a row is, from its match alone (an error row also has one): a unique
+ * jemaat, several possible ones (or a name used twice in the file), or none.
+ */
+export type Identitas = "cocok" | "ambigu" | "tidak_ditemukan";
+
+export function identitasBaris(row: Pick<BarisImpor, "jemaatId" | "calonJemaatIds">): Identitas {
+  if (row.jemaatId) return "cocok";
+  return row.calonJemaatIds.length > 0 ? "ambigu" : "tidak_ditemukan";
+}
+
+/**
+ * What the panitia decided for one previewed row:
+ * - `pilihan`: "pakai" a jemaat (a unique match by default, or the one
+ *   picked for an Ambigu row), "baru" (create a jemaat record; only when
+ *   nothing matched), or "keluarkan" (leave the row out). Null = not yet.
+ * - `dapatMemilih` / `dapatDipilih`: the answer where the file's ticks
+ *   left the value open (unknown or conflicting ticks, a blank Dapat
+ *   Memilih). The database refuses an answer against the ticks.
+ */
+export type KeputusanBaris = {
+  pilihan: { jenis: "pakai"; jemaatId: string } | { jenis: "baru" } | { jenis: "keluarkan" } | null;
+  dapatMemilih: boolean | null;
+  dapatDipilih: boolean | null;
+};
+
+/** Before the panitia touches it: a unique match is used, an unmatched row is left out (unticked), Ambigu waits. */
+export function keputusanAwal(row: BarisImpor): KeputusanBaris {
+  const identitas = identitasBaris(row);
+  return {
+    pilihan:
+      identitas === "cocok" ? { jenis: "pakai", jemaatId: row.jemaatId! } : identitas === "tidak_ditemukan" ? { jenis: "keluarkan" } : null,
+    dapatMemilih: null,
+    dapatDipilih: null,
+  };
+}
+
+/** Whether the ticks leave Dapat Memilih / Dapat Dipilih for the panitia to answer. */
+export function jawabanDiperlukan(row: Pick<BarisImpor, "tandaMemilih" | "tandaDipilih" | "tandaTidakDipilih">): {
+  memilih: boolean;
+  dipilih: boolean;
+} {
+  const t = turunkan({ memilih: row.tandaMemilih, dipilih: row.tandaDipilih, tidakDipilih: row.tandaTidakDipilih });
+  return { memilih: t.dapatMemilih === null || t.perluKonfirmasiMemilih, dipilih: t.dapatDipilih === null };
+}
+
+/** What a row still needs before the import can be committed; empty when decided. */
+export function kekuranganBaris(row: BarisImpor, keputusan: KeputusanBaris): string[] {
+  if (!keputusan.pilihan || (keputusan.pilihan.jenis === "pakai" && !keputusan.pilihan.jemaatId)) {
+    return ["Pilih jemaat yang dimaksud, atau keluarkan dari daftar."];
+  }
+  if (keputusan.pilihan.jenis === "keluarkan") return [];
+  const perlu = jawabanDiperlukan(row);
+  const kurang: string[] = [];
+  if (perlu.dipilih && keputusan.dapatDipilih === null) kurang.push("Tentukan Dapat Dipilih atau Tidak Dapat Dipilih.");
+  if (perlu.memilih && keputusan.dapatMemilih === null) {
+    kurang.push(row.tandaMemilih === "kosong" ? "Konfirmasi Dapat Memilih (kosong di file)." : "Tentukan Dapat Memilih.");
+  }
+  return kurang;
+}
+
+/** The pre-commit summary: "X cocok, Y jemaat baru, Z dikeluarkan, N akun akan dibuat". */
+export function ringkasKeputusan(
+  keputusan: readonly KeputusanBaris[],
+  punyaAkun: (jemaatId: string) => boolean,
+): { cocok: number; baru: number; dikeluarkan: number; akun: number } {
+  let cocok = 0;
+  let baru = 0;
+  let dikeluarkan = 0;
+  let akun = 0;
+  for (const k of keputusan) {
+    if (!k.pilihan) continue;
+    if (k.pilihan.jenis === "keluarkan") dikeluarkan += 1;
+    else if (k.pilihan.jenis === "baru") {
+      baru += 1;
+      akun += 1;
+    } else {
+      cocok += 1;
+      if (!punyaAkun(k.pilihan.jemaatId)) akun += 1;
+    }
+  }
+  return { cocok, baru, dikeluarkan, akun };
+}
+
+/** Whether a row's ticks make it an error row (the same rules as `bacaLembar`). */
+function adaGalatTanda(row: Pick<BarisImpor, "tandaMemilih" | "tandaDipilih" | "tandaTidakDipilih">): boolean {
+  if ([row.tandaMemilih, row.tandaDipilih, row.tandaTidakDipilih].includes("tidak_dikenal")) return true;
+  return (row.tandaDipilih === "ya") === (row.tandaTidakDipilih === "ya");
+}
+
+/**
+ * Matches the submitted rows again, on the server, against Data Jemaat as
+ * it is now. The commit uses the server's grouping, never the browser's:
+ * returns the rows whose group, candidates, or unique match differ from
+ * what was submitted (empty when the preview still holds).
+ */
+export function selisihPratinjau(
+  rows: readonly Omit<BarisImpor, "catatan">[],
+  jemaat: readonly JemaatUntukImpor[],
+): number[] {
+  const ulang = cocokkan(
+    rows.map((row) => ({ ...row, galat: adaGalatTanda(row) ? ["galat"] : [], peringatan: [], info: [] })),
+    jemaat,
+  );
+  const berbeda: number[] = [];
+  ulang.forEach((fresh, i) => {
+    const sent = rows[i]!;
+    if (
+      fresh.kategori !== sent.kategori ||
+      fresh.jemaatId !== sent.jemaatId ||
+      fresh.calonJemaatIds.length !== sent.calonJemaatIds.length ||
+      fresh.calonJemaatIds.some((id, j) => id !== sent.calonJemaatIds[j])
+    ) {
+      berbeda.push(i);
+    }
+  });
+  return berbeda;
+}
+
 /** Reads every visible sheet of every file and matches the rows. */
 export function susunPratinjau(
   files: readonly { name: string; sheets: readonly XlsxSheet[] }[],

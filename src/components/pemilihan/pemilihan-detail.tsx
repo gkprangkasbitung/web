@@ -3,16 +3,27 @@
 import { BarChart3Icon, FileTextIcon, HandHelpingIcon, LockIcon, MegaphoneIcon, PencilIcon, PlayIcon } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { PageHeader } from "@/components/admin/page-header";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatTimestamp } from "@/lib/dates";
-import type { BarisImporRow, JemaatPilihan, Pencatat, PemilihanRow, PesertaRow, StatusAksi } from "@/lib/pemilihan/admin-types";
+import type {
+  AkunImporRow,
+  BarisImporRow,
+  JemaatPilihan,
+  Pencatat,
+  PemilihanRow,
+  PesertaRow,
+  ProsesAkun,
+  StatusAksi,
+  WilayahPilihan,
+} from "@/lib/pemilihan/admin-types";
 import { alasanBelumBisaDibuka, formatJadwal, formatPartisipasi } from "@/lib/pemilihan/tampilan";
 
+import { AkunPortalImpor, type AkunPortalImporHandle } from "./akun-portal-impor";
 import { BarisImporTable } from "./baris-impor-table";
 import { ImporPeserta } from "./impor-peserta";
 import { PemilihanDialog } from "./pemilihan-dialog";
@@ -42,6 +53,9 @@ export function PemilihanDetail({
   baris,
   peserta,
   jemaat,
+  wilayah,
+  akun,
+  prosesAkun,
   canUpdate,
   canHasil,
   canBantu,
@@ -52,6 +66,11 @@ export function PemilihanDetail({
   peserta: PesertaRow[];
   /** Data Jemaat for the import's picker; empty without pemilihan:update. */
   jemaat: JemaatPilihan[];
+  /** Wilayah for new jemaat records; empty unless the list may change. */
+  wilayah: WilayahPilihan[];
+  /** The peserta's account status; empty unless accounts may be managed. */
+  akun: AkunImporRow[];
+  prosesAkun: ProsesAkun;
   canUpdate: boolean;
   canHasil: boolean;
   canBantu: boolean;
@@ -60,6 +79,7 @@ export function PemilihanDetail({
   const [editOpen, setEditOpen] = useState(false);
   const [aksi, setAksi] = useState<StatusAksi | null>(null);
   const [aksiOpen, setAksiOpen] = useState(false);
+  const akunRef = useRef<AkunPortalImporHandle>(null);
 
   const draft = row.status === "draft";
   const alasanBelumBuka = alasanBelumBisaDibuka(row);
@@ -152,7 +172,30 @@ export function PemilihanDetail({
         </CardContent>
       </Card>
 
-      {draft && canUpdate && <ImporPeserta pemilihanId={row.id} adaDaftar={baris.length > 0 || peserta.length > 0} onSaved={() => router.refresh()} />}
+      {draft && canUpdate && (
+        <ImporPeserta
+          pemilihanId={row.id}
+          adaDaftar={baris.length > 0 || peserta.length > 0}
+          jemaat={jemaat}
+          wilayah={wilayah}
+          onCommitted={() => {
+            router.refresh();
+            // Step 4 (§18.8): the accounts are made right after the commit.
+            akunRef.current?.mulai();
+          }}
+        />
+      )}
+
+      {canUpdate && (draft || row.status === "dibuka") && (
+        <AkunPortalImpor
+          ref={akunRef}
+          pemilihanId={row.id}
+          rows={akun}
+          proses={prosesAkun}
+          masaBerlakuHari={row.masaBerlakuHari}
+          onBerubah={() => router.refresh()}
+        />
+      )}
 
       {baris.length > 0 && (
         <Card>

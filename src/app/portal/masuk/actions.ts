@@ -5,7 +5,13 @@ import { z } from "zod";
 
 import { getClientIp, logActivity } from "@/lib/activity-log";
 import { loginWait, recordLoginFailure, waitMessage } from "@/lib/auth/login-throttle";
-import { GANTI_PASSWORD_PATH, isJemaat, PORTAL_LABEL } from "@/lib/auth/portal";
+import {
+  GANTI_PASSWORD_PATH,
+  isJemaat,
+  PASSWORD_SEMENTARA_KEDALUWARSA,
+  passwordSementaraKedaluwarsa,
+  PORTAL_LABEL,
+} from "@/lib/auth/portal";
 import { safeNextPath } from "@/lib/auth/safe-next";
 import { loadAuthUser } from "@/lib/auth/session";
 import { portalAuthEmail } from "@/lib/portal-login-domain";
@@ -49,7 +55,8 @@ async function padSince(started: number): Promise<void> {
  *
  * After the password, the jemaat link decides access (checked after signing
  * in, never before). With a temporary password, the account goes to
- * /jemaat/ganti-password first, whatever `next` says.
+ * /jemaat/ganti-password first, whatever `next` says; an expired temporary
+ * password (§18.8) is refused and the session dropped.
  */
 export async function portalLogin(_previous: PortalLoginState, formData: FormData): Promise<PortalLoginState> {
   const started = Date.now();
@@ -98,6 +105,11 @@ export async function portalLogin(_previous: PortalLoginState, formData: FormDat
   if (!user || !isJemaat(user)) {
     await supabase.auth.signOut({ scope: "local" });
     return { error: NOT_JEMAAT, ...echo };
+  }
+  // The right temporary password, but past its validity (§18.8): no session.
+  if (passwordSementaraKedaluwarsa(user)) {
+    await supabase.auth.signOut({ scope: "local" });
+    return { error: PASSWORD_SEMENTARA_KEDALUWARSA, ...echo };
   }
 
   await logActivity({ supabase, user, module: "auth", activity: `Login ke ${PORTAL_LABEL.jemaat}` });

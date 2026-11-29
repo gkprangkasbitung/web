@@ -80,17 +80,20 @@ export async function createUsernameAccount({
   username,
   jemaatId,
   password,
+  berlakuSampai,
 }: {
   email: string;
   username: string;
   jemaatId: string;
   password: string;
+  /** When the temporary password expires (stage 14e, §18.8); the trigger stores it on the profile. */
+  berlakuSampai: string;
 }): Promise<CreateUsernameAccountResult> {
   const { data, error } = await adminClient().auth.admin.createUser({
     email,
     password,
     email_confirm: true,
-    app_metadata: { portal_username: username, portal_jemaat_id: jemaatId },
+    app_metadata: { portal_username: username, portal_jemaat_id: jemaatId, portal_password_berlaku_sampai: berlakuSampai },
   });
   if (error || !data.user) {
     // Never the password: only GoTrue's own code and message.

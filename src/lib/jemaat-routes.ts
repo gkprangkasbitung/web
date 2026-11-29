@@ -20,6 +20,9 @@ export type JemaatListRow = {
   wilayahNama: string | null;
   statusKeanggotaan: StatusKeanggotaan | null;
   noHp: string | null;
+  /** Created by a Pemilihan peserta import (brief §18.8). */
+  dariImpor: boolean;
+  perluVerifikasi: boolean;
 };
 
 export type JemaatOverview = {
@@ -61,7 +64,7 @@ export async function loadJemaatOverview(supabase: ServerSupabase): Promise<{ da
   const [jemaatRes, options] = await Promise.all([
     supabase
       .from("jemaat")
-      .select("id, nomor_anggota, nama, status_keanggotaan, wilayah_id, keluarga_id, no_hp")
+      .select("id, nomor_anggota, nama, status_keanggotaan, wilayah_id, keluarga_id, no_hp, sumber, perlu_verifikasi")
       .order("nama"),
     loadJemaatFormOptions(supabase),
   ]);
@@ -84,6 +87,8 @@ export async function loadJemaatOverview(supabase: ServerSupabase): Promise<{ da
         wilayahNama: j.wilayah_id ? (wilayahMap.get(j.wilayah_id) ?? null) : null,
         statusKeanggotaan: j.status_keanggotaan as StatusKeanggotaan | null,
         noHp: j.no_hp,
+        dariImpor: j.sumber === "impor_pemilihan",
+        perluVerifikasi: j.perlu_verifikasi,
       })),
       jumlahJemaat: jemaatRes.data.length,
       jumlahKeluarga: options.data.keluargaOptions.length,
@@ -112,6 +117,10 @@ export type JemaatDetail = {
   keluargaNama: string | null;
   hubunganKeluarga: string | null;
   labelIds: string[];
+  /** Created by a Pemilihan peserta import (brief §18.8), with the name as the list wrote it. */
+  dariImpor: boolean;
+  namaImpor: string | null;
+  perluVerifikasi: boolean;
   anggotaKeluarga: { id: string; nama: string; hubunganKeluarga: string | null; statusKeanggotaan: StatusKeanggotaan | null }[];
 };
 
@@ -122,7 +131,7 @@ export async function loadJemaatDetail(
   const { data: jemaat, error } = await supabase
     .from("jemaat")
     .select(
-      "id, nomor_anggota, nama, jenis_kelamin, status_keanggotaan, wilayah_id, pekerjaan, alamat, no_hp, tanggal_lahir, tanggal_masuk, keluarga_id, hubungan_keluarga",
+      "id, nomor_anggota, nama, jenis_kelamin, status_keanggotaan, wilayah_id, pekerjaan, alamat, no_hp, tanggal_lahir, tanggal_masuk, keluarga_id, hubungan_keluarga, sumber, nama_impor, perlu_verifikasi",
     )
     .eq("id", id)
     .maybeSingle();
@@ -165,6 +174,9 @@ export async function loadJemaatDetail(
       keluargaNama: keluargaRes.data?.nama ?? null,
       hubunganKeluarga: jemaat.hubungan_keluarga,
       labelIds: (labelsRes.data ?? []).map((l) => l.label_id),
+      dariImpor: jemaat.sumber === "impor_pemilihan",
+      namaImpor: jemaat.nama_impor,
+      perluVerifikasi: jemaat.perlu_verifikasi,
       anggotaKeluarga: (anggotaRes.data ?? []).map((a) => ({
         id: a.id,
         nama: a.nama,
@@ -314,6 +326,31 @@ export const deleteJemaat = mutation({
       data: { id: data.id },
       log: { module: "jemaat", activity: `Menghapus jemaat ${quote(data.nama)}` },
       revalidate: ["/admin/jemaat", "/admin/keluarga"],
+    };
+  },
+});
+
+/**
+ * POST /api/admin/jemaat/[id]/verifikasi (warta:update): the secretariat has
+ * checked a record (typically one a Pemilihan import created, §18.8).
+ */
+export const tandaiTerverifikasi = mutation({
+  permission: ["warta", "update"],
+  params: idParams,
+  notFound: "Jemaat tidak ditemukan.",
+  async run({ params, supabase }) {
+    const { data, error } = await supabase
+      .from("jemaat")
+      .update({ perlu_verifikasi: false })
+      .eq("id", params.id)
+      .select("id, nama")
+      .maybeSingle();
+    if (error) throw dbError(error, { notFound: "Jemaat tidak ditemukan." });
+    if (!data) throw new ApiError(404, "Jemaat tidak ditemukan.");
+    return {
+      data: { id: data.id },
+      log: { module: "jemaat", activity: `Menandai data jemaat ${quote(data.nama)} sudah diverifikasi` },
+      revalidate: [`/admin/jemaat/${params.id}`, "/admin/jemaat"],
     };
   },
 });

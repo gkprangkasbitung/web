@@ -124,7 +124,7 @@ export function RingkasanPeserta({
     try {
       const result = await apiFetch<ResetPasswordResult>(`/api/admin/users/${row.akunJemaatId}/reset-password`, { method: "POST" });
       toast.success("Password direset");
-      setResetResult({ nama: result.nama, username: result.username ?? row.username ?? "", password: result.password });
+      setResetResult({ nama: result.nama, username: result.username ?? row.username ?? "", password: result.password, berlakuSampai: result.berlakuSampai });
       router.refresh();
     } catch (error) {
       toast.error(errorMessage(error));

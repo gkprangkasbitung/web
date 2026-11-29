@@ -5,7 +5,7 @@ import { SuratSuaraPortal } from "@/components/jemaat-portal/surat-suara-portal"
 import { requireJemaat } from "@/lib/auth/session";
 import { formatTimestampLong } from "@/lib/dates";
 import { loadKandidat, loadKontes, loadPemilihanAktifSaya, PemilihanError } from "@/lib/pemilihan/data";
-import { hasilPortalPath, keadaanPemilihan, pesanSuaraRamah } from "@/lib/pemilihan/portal";
+import { BUKAN_PEMILIH, hasilPortalPath, keadaanPemilihan, pesanSuaraRamah } from "@/lib/pemilihan/portal";
 import type { Kandidat, Kontes, PemilihanSaya } from "@/lib/pemilihan/types";
 import { createClient } from "@/lib/supabase/server";
 
@@ -43,9 +43,10 @@ function tautanUntuk(pemilihan: PemilihanSaya): TautanInfo[] {
 }
 
 /**
- * `/jemaat/pemilihan/[id]` (brief §18.3): the ballot for a voter while the
- * election is open; otherwise an information page (not open yet, closed,
- * not a voter, unknown election), or the receipt once voted. What the
+ * `/jemaat/pemilihan/[id]` (brief §18.3, §18.8): the ballot for a voter
+ * while the election is open; otherwise an information page (not open yet,
+ * closed), the receipt once voted, or for anyone who isn't a voter of this
+ * election (or an unknown id) only "Anda tidak terdaftar sebagai pemilih". What the
  * caller may see comes from portal.pemilihan_aktif_saya / portal.kandidat
  * with their own session; the database checks everything again on send.
  */
@@ -67,11 +68,14 @@ export default async function PemilihanPage({ params }: { params: Promise<{ id: 
     );
   }
 
-  if (!pemilihan) {
+  // Brief §18.8: someone who may not vote here sees nothing about the
+  // election (pemilihan_aktif_saya lists only the caller's elections as a
+  // voter), the same page for an unknown id.
+  if (!pemilihan || !pemilihan.dapatMemilih) {
     return (
       <Halaman pemilihan={null}>
-        <PemilihanInfo judul="Pemilihan tidak tersedia" tautan={[BERANDA]}>
-          <p>Pemilihan ini tidak ditemukan, belum dibuka, atau Anda tidak terdaftar sebagai peserta.</p>
+        <PemilihanInfo judul={BUKAN_PEMILIH} tautan={[BERANDA]}>
+          <p>Jika menurut Anda ini keliru, hubungi panitia pemilihan.</p>
         </PemilihanInfo>
       </Halaman>
     );
@@ -82,16 +86,6 @@ export default async function PemilihanPage({ params }: { params: Promise<{ id: 
     return (
       <Halaman pemilihan={pemilihan}>
         <TandaTerimaSuara waktu={pemilihan.waktuMemilih} metode={pemilihan.metode} tautan={tautanUntuk(pemilihan)} />
-      </Halaman>
-    );
-  }
-  if (keadaan === "bukan_pemilih") {
-    return (
-      <Halaman pemilihan={pemilihan}>
-        <PemilihanInfo judul="Anda tidak terdaftar sebagai pemilih" tautan={tautanUntuk(pemilihan)}>
-          <p>Nama Anda ada dalam daftar peserta, tetapi tidak sebagai pemilih pada pemilihan ini.</p>
-          <p>Jika menurut Anda ini keliru, hubungi panitia pemilihan.</p>
-        </PemilihanInfo>
       </Halaman>
     );
   }

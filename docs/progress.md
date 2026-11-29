@@ -28,6 +28,8 @@
 - [x] 14d. Akun username Portal Jemaat (§18.7)
 - [x] 14b. Pemilihan: CMS panitia — kelola, impor, hasil live, bantu memilih, berita acara (§18.4–18.5)
 - [x] 14c. Pemilihan: surat suara + hasil di Portal Jemaat (§18.3, §18.6)
+- [x] 14e. Impor peserta dengan pembuatan jemaat + akun portal otomatis (§18.8)
+- [ ] 14f. Ekspor daftar akun (Excel/PDF) + ganti password, email pemulihan, lupa password (§17.5, §18.8)
 
 ## Notes / decisions
 
@@ -2101,4 +2103,64 @@ No migration, no new dependency. Everything reads and writes through stage 14a's
 - HTTP: `next start` on :3121, both new paths signed out → 307 to `/portal/masuk?next=…`. Server stopped.
 - `pnpm` is still broken here (corepack); commands ran from `node_modules/.bin` with a throwaway `pnpm` shim for the integration harness.
 - **Not verified yet**: an actual browser (no browser tool in this session): 360px layout and the sticky counter under the mobile header while scrolling a long list, both themes (amber/sky/emerald tints), the native leave prompt, focus rings, and a real screen reader announcing the live region. Keyboard use is covered only by the jsdom test above.
+
+### Stage 14e (Impor peserta: jemaat baru + akun portal otomatis), 2026-11-29
+
+**Before deploying to production**
+
+- Push migration `0041_pemilihan_impor_akun.sql` together with 0018–0040. No new exposed schema, no new dependency, no new env.
+- 0041 drops `impor_peserta_pemilihan`: deploy the app together with the migration (the old app's "Simpan impor" calls it).
+
+**Decisions approved before starting (four questions, all answered with the recommended option)**
+
+- **Every row is decided in the preview** (brief §18.8 "nothing is written if any row is still unresolved"; the prompt only named Ambigu): Ambigu, Tidak ditemukan, error rows, and blank Dapat Memilih. The saved import's table keeps 14b's corrections while draft.
+- **Ambigu: pick a jemaat or "Keluarkan dari daftar"**; never a new record.
+- **Every temporary password expires**, also outside an import (Pengguna's "Buat Akun Username" and single resets: 30 days).
+- **The portal's results page is hidden from non-voters too** (§18.8 over §18.6's "any jemaat may read"); `portal.hasil_pemilihan` is unchanged.
+
+**Decisions made during the stage (no question; brief updated)**
+
+- "Reset password akun yang belum pernah login" lists username accounts **still on their temporary password** (`wajib_ganti_password`) rather than `auth.users.last_sign_in_at is null`: an expired password's refused login is still a GoTrue sign-in, and exactly those accounts need the reset. The dialog says so.
+- `portal.pemilihan_aktif_saya()` filters on dapat_memilih in the database too (not just the UI), so a non-voter's REST call learns nothing either. 14a's vote logic and secrecy are untouched (`berikan_suara`, `pemilihan_catat_suara`, suara/partisipasi: no change).
+- The route re-runs the matching on the server and refuses a preview it doesn't reproduce, so a forged "Tidak ditemukan" can't create a duplicate record; the database adds its own backstop (no "baru" for a row with candidates, nor when a jemaat with the same name exists).
+- Slips are printed from the page (`PrintSlipsButton perKelompok`); the Excel/PDF export of §18.8 is stage 14f. The logs carry the election name: `Membuat N akun portal dari impor pemilihan "…" (M gagal)` (brief: "Membuat N akun portal dari impor (M gagal)").
+- The run is driven by the panitia's page (each batch's response is the only place its passwords exist, so a server-side background job couldn't hand them to the slips). State lives in the database; the lease makes it one run per election.
+
+**Findings that shaped the code**
+
+- `now()` is the transaction start, so "rows that failed before this retry started" needs `clock_timestamp()` for `dimulai_pada` and `diproses_pada` (found by the pgTAP retry test, where everything runs in one transaction).
+- `service_role` can't update a profile that has a username: `profiles_username_check` (0039) calls `private.username_terlarang`, and no API role has USAGE on schema `private` ("permission denied for schema private"). The app never does this (definer functions only), so it was left as is; the new integration test sets the expiry through psql. Note: `portal-username.test.ts` line ~483 does such an update without checking the error, so that line silently does nothing (the test still passes for other reasons). Worth a look in a later cleanup.
+- The panitia can't read `wilayah`; `pemilihan_daftar_wilayah()` is new, and `pemilihan_daftar_jemaat()` gained `punya_akun` (dropped and recreated: the return type changed).
+
+**0041 migration**
+
+- `jemaat.sumber` ('manual' | 'impor_pemilihan', default manual), `perlu_verifikasi` (default false), `nama_impor`; trigger `jemaat_asal_tetap` keeps sumber/nama_impor fixed after insert.
+- `profiles.password_sementara_berlaku_sampai` (not writable by authenticated); `pemilihan.masa_berlaku_password_hari` (1–365, default 30).
+- `private.handle_new_portal_user` (0039) redefined: expiry from app_metadata `portal_password_berlaku_sampai`, else 30 days. `siapkan_reset_password(uuid)` recreated (now also returns `berlaku_sampai`, 30 days) plus `siapkan_reset_password(uuid, timestamptz)`, both over `private.siapkan_reset_password`. `selesai_ganti_password_sementara` refuses an expired one (`PT410`) and clears the expiry with the flag.
+- `commit_impor_peserta(p_pemilihan_id, p_payload)`: `pemilihan:update`, election FOR UPDATE, draft only; per row the 0040 derivation plus the panitia's answers (only where the ticks are open), `pakai` / `baru` / `keluarkan`; creates the new records, writes `pemilihan_impor_baris` and `pemilihan_peserta`, refuses while any row isn't beres, stores the masa berlaku, rebuilds `pemilihan_impor_akun`. Returns cocok/baru/dikeluarkan/peserta/akun. `impor_peserta_pemilihan` dropped.
+- `pemilihan_impor_akun` (PK `(pemilihan_id, jemaat_id)`, status CHECK, error only for gagal, ≤ 300 chars) and `pemilihan_proses_akun` (the lease); both RLS on, no policy, every privilege revoked from anon/authenticated/service_role. `private.pemilihan_sinkron_akun` keeps the rows in step with the peserta (called by the commit, the run, and `perbarui_baris_impor`, redefined as 0040 plus that call).
+- API functions (definer, empty search_path, authenticated only, `pemilihan:update`): `pemilihan_akun_mulai(id, mode)` (55P03 while another lease holds), `pemilihan_akun_klaim(id, token, batas)`, `pemilihan_akun_catat(id, hasil)` (dibuat/sudah_ada only with a real account), `pemilihan_akun_selesai(id, token)`, `pemilihan_akun_status(id)`, `pemilihan_akun_proses(id)`, `pemilihan_akun_belum_login(id)`; mulai/klaim/belum_login only while draft or dibuka.
+- `portal.pemilihan_aktif_saya()` redefined with `and pp.dapat_memilih`.
+
+**App code**
+
+- `lib/pemilihan/impor.ts`: `identitasBaris`, `KeputusanBaris`, `keputusanAwal`, `jawabanDiperlukan`, `kekuranganBaris`, `ringkasKeputusan`, `selisihPratinjau`. `lib/nama-jemaat.ts`: `namaJemaatBaru`.
+- `lib/pemilihan/admin-types.ts`: commit/run/reset schemas and types; `admin-data.ts`: `loadWilayahPilihan`, `loadAkunImpor`, `loadProsesAkun`, `JemaatPilihan.punyaAkun`, `PemilihanRow.masaBerlakuHari`.
+- `lib/pemilihan-routes.ts`: `commitImpor` replaces `simpanImpor`. New `lib/pemilihan-akun-routes.ts`: `POST …/akun/proses`, `GET …/akun/belum-login`, `POST …/akun/reset` (no-store; passwords never logged; codes only on errors).
+- `lib/username-accounts-routes.ts`: `createWithRetry` shared with the run; 14d's create/reset return `berlakuSampai`. `lib/supabase/admin.ts`: `createUsernameAccount` passes the expiry.
+- Auth: `AuthUser.passwordSementaraBerlakuSampai`, `passwordSementaraKedaluwarsa`, `PASSWORD_SEMENTARA_KEDALUWARSA`; `portalLogin` signs out and refuses; `/jemaat/ganti-password` shows the message instead of the form and its action refuses before touching the password.
+- UI: `impor-peserta.tsx` (rewritten: decisions per sheet via `keputusan-lembar.tsx`, settings, summary, ConfirmDialog), `akun-portal-impor.tsx` (counts per status, failures with reasons, "Buat N akun" / "Coba lagi yang gagal" / bulk reset, slips, leave warning), `password-slips.tsx` (berlaku sampai, `kelompokkanSlip`, per-sheet pages, hand-over line). `api-client.ts` allows GET.
+- Portal: card, ballot page and results page show non-voters only "Anda tidak terdaftar sebagai pemilih pada pemilihan ini." (`BUKAN_PEMILIH` in `lib/pemilihan/portal.ts`).
+- Data Jemaat: badge "Dari impor pemilihan", facet "Perlu verifikasi", detail page badge + list name + "Tandai sudah diverifikasi" (`POST /api/admin/jemaat/[id]/verifikasi`, `warta:update`).
+- `src/types/database.ts` regenerated.
+
+**Verification (stage 14e)**
+
+- `tsc`, `eslint .` (0 problems), and `next build` (with `PORTAL_LOGIN_DOMAIN` inline; the four new routes in the list) pass.
+- `pnpm test`: 63 files, 475 tests. New: `impor.test.ts` decisions (namaJemaatBaru cases equal to the SQL function's, initial decisions, required answers, missing decisions, summary, `selisihPratinjau` incl. a forged group), `impor-peserta.test.tsx` (unticked by default, "Pilih semua", summary with accounts, Simpan disabled while Ambigu is open, the committed body, Ambigu can be left out but never offers a new record), `password-slips.test.tsx`, the card never lists an election to a non-voter, `passwordSementaraKedaluwarsa`.
+- `pnpm test:db`: 27 files, 1159 tests. New `pemilihan_impor_akun.test.sql` (82): catalog (RLS, no policy, no privilege incl. service_role, no password column anywhere in the import tables, definer/search_path, private helpers closed, old function gone), provenance and the name rule, commit refusals (Ambigu "baru", undecided Ambigu, "pakai" without jemaat, unanswered error row, answer against the ticks, missing/unknown wilayah, duplicate name, masa berlaku) with **no new jemaat, peserta or account rows after any of them, including one failing mid-way after creating a record**, the real commit (records, unticked row neither created nor peserta, sudah_ada vs menunggu, non-voters queued too), re-import, the lease (second start 55P03, foreign token, lapsed lease taken over), claim size and expiry, catat only with a real account, retry claims only earlier failures and not twice, account made elsewhere → sudah_ada, a left-out peserta drops its row, closed election refused, bulk-reset list, both reset overloads and their expiry, expired change → PT410 and PT428 stays, non-voter sees nothing and `berikan_suara` refuses (PM002). `pemilihan_panitia.test.sql` ported to `commit_impor_peserta`; `pemilihan.test.sql` function list and the non-voter's `pemilihan_aktif_saya`.
+- `pnpm test:integration`: 22 files, 273 tests, all pass (today is a Sunday, so 14a's Pelayanan test passes too). New `pemilihan-impor-akun.test.ts` (13) against the real GoTrue: preview → commit (records, unticked row absent, log), one run at a time (held lease → 409; two starts at once never make accounts twice), Al's failure doesn't stop the four others, slips (sheet, adjusted usernames, 10-day expiry equal to the profile's), the slip logs in → change page, idempotent re-run, "Coba lagi" makes only Al's, re-import keeps everyone sudah_ada with one account each, expired password refused at login (no session) and at the change (PT410, flag on), bulk reset lists it and issues a working new one, ids off the list and viewer refused, a non-voter's Beranda/ballot/results show nothing about the election and the action answers bukan_pemilih, Data Jemaat badge/filter/verify with log and permission, and **no issued password in a full `pg_dump` of the local database, the activity log, the console, or the db/auth/rest container logs**. 14b/14c/14d tests updated for the new commit route, the non-voter pages, and the reset's `berlakuSampai`.
+- Mutation checks: allowing "baru" for any row failed pgTAP 14; dropping the lease's `where berlaku_sampai < now()` failed pgTAP 41. Both restored and re-run green.
+- Local stack: 0041 applied with `migration up --local`; later edits (clock timestamps, the belum-login criterion) applied to the local database by hand with psql exactly as written in the file. `pnpm` is still broken here; commands ran from `node_modules/.bin` with a throwaway `pnpm` shim for the integration harness. No leftover rows after the runs (checked).
+- **Not verified yet**: an actual browser (no browser tool in this session): the preview with hundreds of rows, the selects at 360px and in both themes, keyboard use of the decision lists, the printed slips (one sheet per page, black on white), and the leave warning during a run. Production (push) is manual.
 

@@ -175,7 +175,7 @@ export function UsersManager({
     try {
       const data = await apiFetch<ResetPasswordResult>(`/api/admin/users/${row.id}/reset-password`, { method: "POST" });
       toast.success("Password direset");
-      setResetResult({ nama: data.nama, username: data.username ?? row.email, password: data.password });
+      setResetResult({ nama: data.nama, username: data.username ?? row.email, password: data.password, berlakuSampai: data.berlakuSampai });
       router.refresh();
     } catch (resetError) {
       toast.error(errorMessage(resetError));

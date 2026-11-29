@@ -34,6 +34,12 @@ export function keadaanPemilihan(pemilihan: PemilihanSaya, now: Date = new Date(
   return "bisa_memilih";
 }
 
+/**
+ * What anyone who isn't a voter of an election sees on its pages (brief
+ * §18.8): nothing about the election itself.
+ */
+export const BUKAN_PEMILIH = "Anda tidak terdaftar sebagai pemilih pada pemilihan ini.";
+
 /** The ballot's path for one election. */
 export function suratSuaraPath(id: string): string {
   return `/jemaat/pemilihan/${id}`;
@@ -63,7 +69,7 @@ export function pesanSuaraRamah(reason: PemilihanErrorReason, pesanDatabase: str
     case "di_luar_jadwal":
       return "Pemungutan suara tidak sedang berlangsung, jadi suara Anda belum terkirim.";
     case "bukan_pemilih":
-      return "Anda tidak terdaftar sebagai pemilih pada pemilihan ini.";
+      return BUKAN_PEMILIH;
     case "tidak_ditemukan":
       return "Pemilihan ini tidak ditemukan.";
     case "bukan_jemaat":

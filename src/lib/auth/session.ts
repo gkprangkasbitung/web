@@ -18,6 +18,8 @@ export type AuthUser = {
   username: string | null;
   /** A temporary password is in use: /jemaat forces a change first (§18.7). */
   wajibGantiPassword: boolean;
+  /** Until when that temporary password may be used (§18.8); null when none or no limit. */
+  passwordSementaraBerlakuSampai: string | null;
   roles: { id: string; name: string }[];
   permissions: PermissionKey[];
 };
@@ -37,7 +39,11 @@ export async function loadAuthUser(supabase: ServerSupabase): Promise<AuthUser |
   if (error || !user) return null;
 
   const [profileResult, accessResult] = await Promise.all([
-    supabase.from("profiles").select("email, full_name, jemaat_id, username, wajib_ganti_password").eq("id", user.id).maybeSingle(),
+    supabase
+      .from("profiles")
+      .select("email, full_name, jemaat_id, username, wajib_ganti_password, password_sementara_berlaku_sampai")
+      .eq("id", user.id)
+      .maybeSingle(),
     supabase.rpc("get_my_access"),
   ]);
   if (profileResult.error) console.error("[auth] Failed to load profile:", profileResult.error.message);
@@ -59,6 +65,7 @@ export async function loadAuthUser(supabase: ServerSupabase): Promise<AuthUser |
     username: profile?.username ?? null,
     // Fails closed like roles: an unreadable profile counts as "must change".
     wajibGantiPassword: profile ? profile.wajib_ganti_password : true,
+    passwordSementaraBerlakuSampai: profile?.password_sementara_berlaku_sampai ?? null,
     roles: [...roles].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name)),
     permissions: [...permissions].sort(),
   };

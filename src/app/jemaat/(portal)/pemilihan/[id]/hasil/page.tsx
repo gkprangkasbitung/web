@@ -6,6 +6,7 @@ import { PemilihanInfo } from "@/components/jemaat-portal/pemilihan-info";
 import { TabelPeringkat } from "@/components/pemilihan/tabel-peringkat";
 import { requireJemaat } from "@/lib/auth/session";
 import { loadHasilPemilihan, loadPemilihanAktifSaya, PemilihanError } from "@/lib/pemilihan/data";
+import { BUKAN_PEMILIH } from "@/lib/pemilihan/portal";
 import { KONTES_KODE, type HasilKandidat, type PemilihanSaya } from "@/lib/pemilihan/types";
 import { createClient } from "@/lib/supabase/server";
 
@@ -22,26 +23,39 @@ function perKontes(hasil: readonly HasilKandidat[]): { kode: string; nama: strin
 }
 
 /**
- * `/jemaat/pemilihan/[id]/hasil` (brief §18.6): the ranked tally from
- * portal.hasil_pemilihan, which returns rows only when the portal may show
- * them (announced, or open/closed with the panitia's switch on). Any
- * account linked to a jemaat may read it; an unknown id is a 404.
+ * `/jemaat/pemilihan/[id]/hasil` (brief §18.6, §18.8): the ranked tally
+ * from portal.hasil_pemilihan, which returns rows only when the portal may
+ * show them (announced, or open/closed with the panitia's switch on). Only
+ * the election's voters see it (stage 14e, on request): anyone else, and an
+ * unknown id, gets "Anda tidak terdaftar sebagai pemilih".
  */
 export default async function HasilPemilihanPage({ params }: { params: Promise<{ id: string }> }) {
   await requireJemaat();
   const { id } = await params;
   const supabase = await createClient();
 
-  let hasil: HasilKandidat[];
+  // Brief §18.8: only a voter of this election sees anything about it.
   let pemilihan: PemilihanSaya | null;
   try {
-    [hasil, pemilihan] = await Promise.all([
-      loadHasilPemilihan(supabase, id),
-      // Only for the heading: the caller may not be a peserta of this election.
-      loadPemilihanAktifSaya(supabase)
-        .then((list) => list.find((p) => p.id === id) ?? null)
-        .catch(() => null),
-    ]);
+    pemilihan = (await loadPemilihanAktifSaya(supabase)).find((p) => p.id === id) ?? null;
+  } catch {
+    return (
+      <PemilihanInfo judul="Gagal memuat hasil" tautan={[BERANDA]}>
+        <p>Muat ulang halaman ini. Kalau masih gagal, coba lagi beberapa saat lagi.</p>
+      </PemilihanInfo>
+    );
+  }
+  if (!pemilihan || !pemilihan.dapatMemilih) {
+    return (
+      <PemilihanInfo judul={BUKAN_PEMILIH} tautan={[BERANDA]}>
+        <p>Jika menurut Anda ini keliru, hubungi panitia pemilihan.</p>
+      </PemilihanInfo>
+    );
+  }
+
+  let hasil: HasilKandidat[];
+  try {
+    hasil = await loadHasilPemilihan(supabase, id);
   } catch (error) {
     if (error instanceof PemilihanError && error.reason === "tidak_ditemukan") notFound();
     return (
@@ -52,16 +66,16 @@ export default async function HasilPemilihanPage({ params }: { params: Promise<{
   }
 
   const grup = perKontes(hasil);
-  const sementara = pemilihan !== null && pemilihan.status !== "diumumkan";
+  const sementara = pemilihan.status !== "diumumkan";
 
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-col gap-1">
         <span className="text-sm font-medium tracking-[0.08em] text-primary uppercase">Hasil Pemilihan</span>
         <h1 className="font-serif text-3xl leading-tight font-normal tracking-tight sm:text-4xl">
-          {pemilihan?.nama ?? "Pemilihan Majelis"}
+          {pemilihan.nama}
         </h1>
-        {pemilihan?.periode && <p className="text-base text-muted-foreground">Periode {pemilihan.periode}</p>}
+        {pemilihan.periode && <p className="text-base text-muted-foreground">Periode {pemilihan.periode}</p>}
       </div>
 
       {grup.length === 0 ? (

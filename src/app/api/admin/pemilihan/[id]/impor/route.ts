@@ -1,3 +1,3 @@
-import { simpanImpor } from "@/lib/pemilihan-routes";
+import { commitImpor } from "@/lib/pemilihan-routes";
 
-export const POST = simpanImpor;
+export const POST = commitImpor;

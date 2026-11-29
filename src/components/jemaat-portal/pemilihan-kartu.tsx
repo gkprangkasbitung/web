@@ -11,14 +11,16 @@ import { jemaatButtonClass } from "./control-classes";
 import { kalimatTandaTerima } from "./pemilihan-info";
 
 /**
- * Which of the caller's elections the Beranda card lists: those open for
- * them to vote in (inside the window, or voted already), and any whose
- * results the portal may show.
+ * Which of the caller's elections the Beranda card lists: only those the
+ * caller may vote in (brief §18.8: anyone else sees nothing about voting),
+ * while open for them (inside the window, before it, or voted already), or
+ * once the portal may show their results.
  */
 export function pemilihanUntukKartu(list: readonly PemilihanSaya[], now: Date = new Date()): PemilihanSaya[] {
   return list.filter((p) => {
+    if (!p.dapatMemilih) return false;
     if (p.hasilTersedia) return true;
-    if (p.status !== "dibuka" || !p.dapatMemilih) return false;
+    if (p.status !== "dibuka") return false;
     const keadaan = keadaanPemilihan(p, now);
     return keadaan === "bisa_memilih" || keadaan === "sudah_memilih" || keadaan === "belum_mulai";
   });

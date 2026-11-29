@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
-import { kunciNama } from "@/lib/nama-jemaat";
+import { kunciNama, namaJemaatBaru } from "@/lib/nama-jemaat";
 
 import {
   bacaLembar,
@@ -13,7 +13,13 @@ import {
   beresSaatImpor,
   cariJudul,
   cocokkan,
+  identitasBaris,
+  jawabanDiperlukan,
+  kekuranganBaris,
+  keputusanAwal,
   namaKelompok,
+  ringkasKeputusan,
+  selisihPratinjau,
   PESAN,
   susunPratinjau,
   turunkan,
@@ -280,5 +286,117 @@ describe("matching (fixture)", () => {
   it("matching ignores rows' order and is stable", () => {
     const rows = bacaLembar(readXlsx(fixture())[0]!, "x.xlsx").baris;
     expect(cocokkan(rows, people)).toEqual(cocokkan(rows, [...people].reverse()));
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Stage 14e: decisions before the commit (brief §18.8)
+// ---------------------------------------------------------------------------
+
+describe("namaJemaatBaru", () => {
+  it.each([
+    ["Bpk. Yohanes Santoso, S.Th.", "Yohanes Santoso, S.Th."],
+    ["Bpk.Yohanes", "Yohanes"],
+    ["Ibu  Sri", "Sri"],
+    ["Pdt. Em. Andi", "Andi"],
+    ["Ibunda Ratna", "Ibunda Ratna"],
+    ["Bpk.", "Bpk."],
+    ["Sdri Citra br. Simanjuntak", "Citra br. Simanjuntak"],
+  ])("%j → %j (the same as private.pemilihan_nama_jemaat_baru)", (input, expected) => {
+    expect(namaJemaatBaru(input)).toBe(expected);
+  });
+});
+
+describe("decisions", () => {
+  const jemaatList = [jemaat("j1", "Andi Wijaya"), jemaat("j2", "Budi"), jemaat("j3", "Budi")];
+  const mentah = (nama: string, over: Partial<Parameters<typeof cocokkan>[0][number]> = {}) => ({
+    sumber: "uji.xlsx › Wil. 1",
+    kelompokWilayah: "Wil. 1",
+    baris: 8,
+    nomor: null,
+    nama,
+    domisili: null,
+    tandaMemilih: "ya" as const,
+    tandaDipilih: "ya" as const,
+    tandaTidakDipilih: "kosong" as const,
+    usia: null,
+    keterangan: null,
+    galat: [],
+    peringatan: [],
+    info: [],
+    ...over,
+  });
+  const rows = cocokkan(
+    [
+      mentah("Bpk. Andi Wijaya"),
+      mentah("Ibu Budi"),
+      mentah("Sdr. Citra Baru"),
+      mentah("Andi Error", { tandaTidakDipilih: "ya", galat: ["x"] }),
+      mentah("Dewi Kosong", { tandaMemilih: "kosong", peringatan: ["x"] }),
+    ],
+    [...jemaatList, jemaat("j4", "Andi Error"), jemaat("j5", "Dewi Kosong")],
+  );
+  const [cocok, ambigu, baru, error, kosong] = rows as [
+    (typeof rows)[number],
+    (typeof rows)[number],
+    (typeof rows)[number],
+    (typeof rows)[number],
+    (typeof rows)[number],
+  ];
+
+  it("starts with the match used, Ambigu waiting, and an unmatched row left out (unticked)", () => {
+    expect(identitasBaris(cocok)).toBe("cocok");
+    expect(keputusanAwal(cocok).pilihan).toEqual({ jenis: "pakai", jemaatId: "j1" });
+    expect(identitasBaris(ambigu)).toBe("ambigu");
+    expect(keputusanAwal(ambigu).pilihan).toBeNull();
+    expect(identitasBaris(baru)).toBe("tidak_ditemukan");
+    expect(keputusanAwal(baru).pilihan).toEqual({ jenis: "keluarkan" });
+    expect(identitasBaris(error)).toBe("cocok");
+  });
+
+  it("asks only where the ticks left a value open", () => {
+    expect(jawabanDiperlukan(cocok)).toEqual({ memilih: false, dipilih: false });
+    expect(jawabanDiperlukan(error)).toEqual({ memilih: false, dipilih: true });
+    expect(jawabanDiperlukan(kosong)).toEqual({ memilih: true, dipilih: false });
+  });
+
+  it("lists what a row still needs", () => {
+    expect(kekuranganBaris(ambigu, keputusanAwal(ambigu))).toHaveLength(1);
+    expect(kekuranganBaris(ambigu, { ...keputusanAwal(ambigu), pilihan: { jenis: "pakai", jemaatId: "" } })).toHaveLength(1);
+    expect(kekuranganBaris(ambigu, { ...keputusanAwal(ambigu), pilihan: { jenis: "pakai", jemaatId: "j2" } })).toEqual([]);
+    expect(kekuranganBaris(ambigu, { ...keputusanAwal(ambigu), pilihan: { jenis: "keluarkan" } })).toEqual([]);
+    expect(kekuranganBaris(error, keputusanAwal(error))).toEqual(["Tentukan Dapat Dipilih atau Tidak Dapat Dipilih."]);
+    expect(kekuranganBaris(error, { ...keputusanAwal(error), dapatDipilih: false })).toEqual([]);
+    expect(kekuranganBaris(error, { ...keputusanAwal(error), pilihan: { jenis: "keluarkan" } })).toEqual([]);
+    expect(kekuranganBaris(kosong, keputusanAwal(kosong))).toEqual(["Konfirmasi Dapat Memilih (kosong di file)."]);
+  });
+
+  it("sums the summary: X cocok, Y jemaat baru, Z dikeluarkan, N akun", () => {
+    const keputusan = [
+      keputusanAwal(cocok),
+      { ...keputusanAwal(ambigu), pilihan: { jenis: "pakai" as const, jemaatId: "j2" } },
+      { ...keputusanAwal(baru), pilihan: { jenis: "baru" as const } },
+      { ...keputusanAwal(error), pilihan: { jenis: "keluarkan" as const } },
+      keputusanAwal(kosong),
+    ];
+    expect(ringkasKeputusan(keputusan, (id) => id === "j1")).toEqual({ cocok: 3, baru: 1, dikeluarkan: 1, akun: 3 });
+    // Ambigu undecided counts nowhere.
+    expect(ringkasKeputusan([keputusanAwal(ambigu)], () => false)).toEqual({ cocok: 0, baru: 0, dikeluarkan: 0, akun: 0 });
+  });
+
+  it("selisihPratinjau: the server's grouping wins", () => {
+    const sent = rows.map((row) => {
+      const { catatan, ...rest } = row;
+      void catatan;
+      return rest;
+    });
+    expect(selisihPratinjau(sent, [...jemaatList, jemaat("j4", "Andi Error"), jemaat("j5", "Dewi Kosong")])).toEqual([]);
+    // A jemaat added since the preview turns "Citra Baru" into a match.
+    expect(
+      selisihPratinjau(sent, [...jemaatList, jemaat("j4", "Andi Error"), jemaat("j5", "Dewi Kosong"), jemaat("j6", "Citra Baru")]),
+    ).toEqual([2]);
+    // A forged group (Ambigu sent as Tidak ditemukan to create a record) is caught.
+    const forged = sent.map((row, i) => (i === 1 ? { ...row, kategori: "tidak_ditemukan" as const, calonJemaatIds: [] } : row));
+    expect(selisihPratinjau(forged, [...jemaatList, jemaat("j4", "Andi Error"), jemaat("j5", "Dewi Kosong")])).toEqual([1]);
   });
 });

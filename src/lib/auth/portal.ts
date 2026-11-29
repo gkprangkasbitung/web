@@ -34,6 +34,23 @@ export const LOGIN_PATH: Record<PortalArea, string> = { admin: "/login", jemaat:
 /** Where a jemaat with a temporary password is held until they change it (brief §18.7). */
 export const GANTI_PASSWORD_PATH = "/jemaat/ganti-password";
 
+/** What a jemaat with an expired temporary password is told (brief §18.8). */
+export const PASSWORD_SEMENTARA_KEDALUWARSA = "Password sementara sudah tidak berlaku. Hubungi panitia.";
+
+/**
+ * Whether the account still has to change a temporary password whose
+ * validity has passed (brief §18.8): its login is refused and only a reset
+ * by the panitia helps. The database refuses the change itself too
+ * (selesai_ganti_password_sementara, 0041).
+ */
+export function passwordSementaraKedaluwarsa(
+  account: { wajibGantiPassword: boolean; passwordSementaraBerlakuSampai: string | null },
+  now: Date = new Date(),
+): boolean {
+  if (!account.wajibGantiPassword || !account.passwordSementaraBerlakuSampai) return false;
+  return new Date(account.passwordSementaraBerlakuSampai).getTime() <= now.getTime();
+}
+
 /**
  * How an account is named to its owner and in the portal: the username for
  * a username account (whose auth email is internal and never shown to

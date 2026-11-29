@@ -4,7 +4,20 @@ import { z } from "zod";
 
 import type { ServerSupabase } from "@/lib/supabase/server";
 
-import type { BarisImporRow, JemaatPilihan, PemilihanBantu, PemilihBantu, Pencatat, PemilihanRow, PesertaRow } from "./admin-types";
+import {
+  STATUS_AKUN,
+  type AkunImporRow,
+  type BarisImporRow,
+  type JemaatPilihan,
+  type PemilihanBantu,
+  type PemilihBantu,
+  type Pencatat,
+  type PemilihanRow,
+  type PesertaRow,
+  type ProsesAkun,
+  type StatusAkun,
+  type WilayahPilihan,
+} from "./admin-types";
 import { PemilihanError, pemilihanError } from "./data";
 import { PEMILIHAN_STATUS, toKandidat, type Kandidat, type PemilihanStatus } from "./types";
 
@@ -16,7 +29,7 @@ import { PEMILIHAN_STATUS, toKandidat, type Kandidat, type PemilihanStatus } fro
  */
 
 const PEMILIHAN_COLUMNS =
-  "id, nama, periode, status, dibuka_pada, ditutup_pada, tampilkan_hasil_saat_berjalan, waktu_dibuka, waktu_ditutup, waktu_diumumkan, created_at";
+  "id, nama, periode, status, dibuka_pada, ditutup_pada, tampilkan_hasil_saat_berjalan, waktu_dibuka, waktu_ditutup, waktu_diumumkan, created_at, masa_berlaku_password_hari";
 
 type PemilihanDbRow = {
   id: string;
@@ -30,6 +43,7 @@ type PemilihanDbRow = {
   waktu_ditutup: string | null;
   waktu_diumumkan: string | null;
   created_at: string;
+  masa_berlaku_password_hari: number;
 };
 
 const ringkasanSchema = z.object({
@@ -57,6 +71,7 @@ function toRow(row: PemilihanDbRow, ringkasan: z.infer<typeof ringkasanSchema> |
     waktuDitutup: row.waktu_ditutup,
     waktuDiumumkan: row.waktu_diumumkan,
     createdAt: row.created_at,
+    masaBerlakuHari: row.masa_berlaku_password_hari,
     totalPemilih: ringkasan?.total_pemilih ?? 0,
     sudahMemilih: ringkasan?.sudah_memilih ?? 0,
     persen: ringkasan?.persen ?? 0,
@@ -203,7 +218,46 @@ export async function loadPeserta(supabase: ServerSupabase, id: string): Promise
 export async function loadJemaatPilihan(supabase: ServerSupabase): Promise<JemaatPilihan[]> {
   const { data, error } = await supabase.rpc("pemilihan_daftar_jemaat");
   if (error) throw pemilihanError(error, "pemilihan_daftar_jemaat");
-  return (data ?? []).map((row) => ({ id: row.id, nama: row.nama, alamat: row.alamat, wilayah: row.wilayah }));
+  return (data ?? []).map((row) => ({
+    id: row.id,
+    nama: row.nama,
+    alamat: row.alamat,
+    wilayah: row.wilayah,
+    punyaAkun: row.punya_akun === true,
+  }));
+}
+
+/** The wilayah a sheet's new jemaat records can be put in (pemilihan:update). */
+export async function loadWilayahPilihan(supabase: ServerSupabase): Promise<WilayahPilihan[]> {
+  const { data, error } = await supabase.rpc("pemilihan_daftar_wilayah");
+  if (error) throw pemilihanError(error, "pemilihan_daftar_wilayah");
+  return (data ?? []).map((row) => ({ id: row.id, nama: row.nama }));
+}
+
+function statusAkun(value: string): StatusAkun {
+  return (STATUS_AKUN as readonly string[]).includes(value) ? (value as StatusAkun) : "menunggu";
+}
+
+/** Every peserta's account status (pemilihan:update), by sheet and name. */
+export async function loadAkunImpor(supabase: ServerSupabase, id: string): Promise<AkunImporRow[]> {
+  const { data, error } = await supabase.rpc("pemilihan_akun_status", { p_pemilihan_id: id });
+  if (error) throw pemilihanError(error, "pemilihan_akun_status");
+  return (data ?? []).map((row) => ({
+    jemaatId: row.jemaat_id,
+    namaTampilan: row.nama_tampilan,
+    kelompokWilayah: row.kelompok_wilayah,
+    status: statusAkun(row.status),
+    error: row.error,
+    diprosesPada: row.diproses_pada,
+  }));
+}
+
+/** Whether an account run holds the election's lease right now. */
+export async function loadProsesAkun(supabase: ServerSupabase, id: string): Promise<ProsesAkun> {
+  const { data, error } = await supabase.rpc("pemilihan_akun_proses", { p_pemilihan_id: id });
+  if (error) throw pemilihanError(error, "pemilihan_akun_proses");
+  const row = data?.[0];
+  return { berjalan: row?.berjalan === true, berlakuSampai: row?.berlaku_sampai ?? null };
 }
 
 /** The election's candidates by name (pemilihan:read or pemilihan_bantu:create). */

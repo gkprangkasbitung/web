@@ -11,8 +11,8 @@ export class ApiClientError extends Error {
   }
 }
 
-/** `body`: sent as JSON, or as multipart when it is a FormData (photo uploads). */
-type FetchOptions = { method: "POST" | "PATCH" | "DELETE"; body?: unknown };
+/** `body`: sent as JSON, or as multipart when it is a FormData (photo uploads). GET never has one. */
+type FetchOptions = { method: "POST" | "PATCH" | "DELETE"; body?: unknown } | { method: "GET"; body?: undefined };
 
 /** Calls an admin route handler and returns `data`, or throws `ApiClientError` with the server's message. */
 export async function apiFetch<T>(url: string, options: FetchOptions): Promise<T> {

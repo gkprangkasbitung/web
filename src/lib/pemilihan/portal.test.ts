@@ -49,6 +49,14 @@ describe("pemilihanUntukKartu", () => {
     ];
     expect(pemilihanUntukKartu(list, now).map((p) => p.id)).toEqual(["open", "voted", "announced"]);
   });
+
+  it("never lists an election to someone who may not vote in it, results included (§18.8)", () => {
+    const list: PemilihanSaya[] = [
+      { ...BASE, id: "announced-candidate", status: "diumumkan", hasilTersedia: true, dapatMemilih: false },
+      { ...BASE, id: "live-candidate", hasilTersedia: true, dapatMemilih: false },
+    ];
+    expect(pemilihanUntukKartu(list, now)).toEqual([]);
+  });
 });
 
 describe("pesanSuaraRamah", () => {

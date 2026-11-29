@@ -15,15 +15,16 @@ import {
   IMPOR_FILE,
   pemilihanInputSchema,
   perbaruiBarisInputSchema,
-  simpanImporInputSchema,
+  commitImporInputSchema,
   STATUS_TRANSISI,
   statusInputSchema,
   tampilkanHasilInputSchema,
   type BarisImporRow,
+  type HasilCommitImpor,
   type HasilLive,
 } from "@/lib/pemilihan/admin-types";
 import { loadHasilPartisipasi, loadHasilSuara, PemilihanError } from "@/lib/pemilihan/data";
-import { susunPratinjau, type PratinjauImpor } from "@/lib/pemilihan/impor";
+import { selisihPratinjau, susunPratinjau, type PratinjauImpor } from "@/lib/pemilihan/impor";
 import { berikanSuaraDibantu } from "@/lib/pemilihan/mutations";
 import { isPemilihanErrorCode, type PemilihanStatus } from "@/lib/pemilihan/types";
 import { readXlsx, XlsxError, type XlsxSheet } from "@/lib/pemilihan/xlsx";
@@ -253,46 +254,82 @@ export async function pratinjauImporRoute(
   }
 }
 
-/** POST /api/admin/pemilihan/[id]/impor (pemilihan:update): saves the previewed rows, replacing the whole list atomically. */
-export const simpanImpor = mutation({
+/**
+ * POST /api/admin/pemilihan/[id]/impor (pemilihan:update): commits a
+ * previewed, fully decided import (brief §18.8, step 3). The rows are
+ * matched again here against Data Jemaat as it is now, so the browser's
+ * grouping is never trusted: if anything moved since the preview, nothing is
+ * written and the panitia reads the file again. commit_impor_peserta (0041)
+ * then creates the ticked jemaat records, replaces the list, and queues the
+ * accounts, in one transaction.
+ */
+export const commitImpor = mutation({
   permission: ["pemilihan", "update"],
   params: idParams,
-  schema: simpanImporInputSchema,
+  schema: commitImporInputSchema,
   notFound: NOT_FOUND,
   run: async ({ input, params, supabase }) => {
-    const { nama } = await namaPemilihan(supabase, params.id);
-    const { data, error } = await supabase.rpc("impor_peserta_pemilihan", {
+    const { nama, status } = await namaPemilihan(supabase, params.id);
+    if (status !== "draft") throw new ApiError(400, "Daftar peserta tidak bisa diubah setelah pemilihan dibuka.");
+
+    const jemaat = await loadJemaatPilihan(supabase).catch((error: unknown) => {
+      if (error instanceof PemilihanError && error.reason === "akses") throw new ApiError(403, error.message);
+      throw error;
+    });
+    const berbeda = selisihPratinjau(input.baris, jemaat);
+    if (berbeda.length > 0) {
+      throw new ApiError(
+        400,
+        `Data Jemaat berubah sejak pratinjau dibuat (${berbeda.length} baris). Baca file lagi, lalu periksa keputusannya.`,
+      );
+    }
+
+    const { data, error } = await supabase.rpc("commit_impor_peserta", {
       p_pemilihan_id: params.id,
-      p_baris: input.baris.map((row) => ({
-        sumber: row.sumber,
-        kelompok_wilayah: row.kelompokWilayah,
-        baris: row.baris,
-        nomor: row.nomor,
-        nama: row.nama,
-        domisili: row.domisili,
-        tanda_memilih: row.tandaMemilih,
-        tanda_dipilih: row.tandaDipilih,
-        tanda_tidak_dipilih: row.tandaTidakDipilih,
-        usia: row.usia,
-        keterangan: row.keterangan,
-        kategori: row.kategori,
-        calon_jemaat_ids: row.calonJemaatIds,
-        catatan: row.catatan,
-        jemaat_id: row.jemaatId,
-      })),
+      p_payload: {
+        baris: input.baris.map((row) => ({
+          sumber: row.sumber,
+          kelompok_wilayah: row.kelompokWilayah,
+          baris: row.baris,
+          nomor: row.nomor,
+          nama: row.nama,
+          domisili: row.domisili,
+          tanda_memilih: row.tandaMemilih,
+          tanda_dipilih: row.tandaDipilih,
+          tanda_tidak_dipilih: row.tandaTidakDipilih,
+          usia: row.usia,
+          keterangan: row.keterangan,
+          kategori: row.kategori,
+          calon_jemaat_ids: row.calonJemaatIds,
+          catatan: row.catatan,
+          jemaat_id: row.pilihan.jenis === "pakai" ? row.pilihan.jemaatId : row.jemaatId,
+          keputusan: row.pilihan.jenis,
+          dapat_memilih: row.dapatMemilih,
+          dapat_dipilih: row.dapatDipilih,
+        })),
+        wilayah: input.wilayah.map((w) => ({ kelompok_wilayah: w.kelompokWilayah, wilayah_id: w.wilayahId })),
+        status_keanggotaan: input.statusKeanggotaan,
+        masa_berlaku_hari: input.masaBerlakuHari,
+      },
     });
     if (error) throw pmError(error);
-    const hasil = data?.[0] ?? { jumlah_baris: 0, jumlah_beres: 0, jumlah_peserta: 0 };
+    const hasil = data?.[0];
+    if (!hasil) throw new Error("commit_impor_peserta returned no row");
 
-    const per = (k: string) => input.baris.filter((row) => row.kategori === k).length;
-    const rincian = `${per("cocok")} cocok, ${per("ambigu")} ambigu, ${per("tidak_ditemukan")} tidak ditemukan, ${per("error")} error`;
+    const result: HasilCommitImpor = {
+      cocok: hasil.jumlah_cocok,
+      baru: hasil.jumlah_baru,
+      dikeluarkan: hasil.jumlah_dikeluarkan,
+      peserta: hasil.jumlah_peserta,
+      akun: hasil.jumlah_akun,
+    };
     return {
-      data: { jumlahBaris: hasil.jumlah_baris, jumlahBeres: hasil.jumlah_beres, jumlahPeserta: hasil.jumlah_peserta },
+      data: result,
       log: {
         module: "pemilihan",
-        activity: `Mengimpor peserta pemilihan ${quote(nama)}: ${hasil.jumlah_baris} baris dari ${input.jumlahLembar} sheet (${rincian})`,
+        activity: `Mengimpor peserta pemilihan ${quote(nama)}: ${result.cocok} cocok, ${result.baru} jemaat baru, ${result.dikeluarkan} dikeluarkan`,
       },
-      revalidate: REVALIDATE,
+      revalidate: [...REVALIDATE, "/admin/jemaat"],
     };
   },
 });

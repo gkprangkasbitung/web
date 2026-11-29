@@ -2,8 +2,9 @@
  * Pemilihan, the panitia's routes (stage 14b; brief §18.4–18.5) against the
  * local stack, as real signed-in accounts:
  * - the fixture import (tests/fixtures/peserta-pemilihan-contoh.xlsx):
- *   preview, save, the values the database derives, resolution, and
- *   "Buka" refused while a row is unresolved;
+ *   preview, commit with every row decided (stage 14e), the values the
+ *   database derives, later corrections, and "Buka" refused for too few
+ *   candidates;
  * - a second election opened through the route: no re-import afterwards,
  *   pemilihan:read alone sees turnout but no tally, the tally is live with
  *   the Portal Jemaat switch off, assisted voting (form number rules, the
@@ -23,7 +24,7 @@ const { createUsernameAccountsRoute } = await import("@/lib/username-accounts-ro
 const { loadBelumMemilih } = await import("@/lib/pemilihan/admin-data");
 const { loadHasilPartisipasi, loadHasilSuara } = await import("@/lib/pemilihan/data");
 const { hasilKeCsv } = await import("@/lib/pemilihan/ekspor");
-const { turunkan } = await import("@/lib/pemilihan/impor");
+const { jawabanDiperlukan, keputusanAwal, turunkan } = await import("@/lib/pemilihan/impor");
 const { buatXlsx, GABUNGAN_JUDUL, JUDUL_PANITIA } = await import("@/lib/pemilihan/xlsx-testing");
 const { jakartaDateTimeParts } = await import("@/lib/dates");
 
@@ -218,11 +219,58 @@ describe("import of the panitia's file (fixture)", () => {
     expect(result.body.error).toMatch(/bukan file \.xlsx/);
   });
 
-  it("saves atomically; the database derives the same values as the preview", async () => {
+  /** The fixture's rows with the panitia's decisions (stage 14e). */
+  function diputuskan(over: (row: Pratinjau["baris"][number]) => Record<string, unknown> | null = () => null) {
+    return pratinjau.baris.map((row) => {
+      const awal = keputusanAwal(row);
+      const perlu = jawabanDiperlukan(row);
+      const base = {
+        ...row,
+        pilihan: awal.pilihan,
+        dapatMemilih: perlu.memilih ? false : null,
+        dapatDipilih: perlu.dipilih ? row.nama === "Contoh Gita Ananda" : null,
+      };
+      if (row.nama === "Contoh Ester") base.pilihan = row.kelompokWilayah === "Wil. 1" ? { jenis: "pakai", jemaatId: j.ester! } : { jenis: "keluarkan" };
+      if (row.nama === "Contoh Eko") base.pilihan = { jenis: "pakai", jemaatId: j.eko2! };
+      return { ...base, ...over(row) };
+    });
+  }
+
+  it("refuses a commit while an Ambigu row is undecided; nothing is written", async () => {
     actAs(panitia);
-    const result = await call(routes.simpanImpor, { method: "POST", body: { baris: pratinjau.baris, jumlahLembar: 2 }, params: { id: pemilihanA } });
+    const result = await call(routes.commitImpor, {
+      method: "POST",
+      body: { baris: diputuskan((row) => (row.nama === "Contoh Eko" ? { pilihan: null } : null)), wilayah: [], statusKeanggotaan: "sidi", masaBerlakuHari: 30 },
+      params: { id: pemilihanA },
+    });
+    expect(result.status).toBe(400);
+    expect((await panitia.supabase.from("pemilihan_impor_baris").select("id").eq("pemilihan_id", pemilihanA)).data).toEqual([]);
+  });
+
+  it("refuses a preview whose grouping the server doesn't reproduce", async () => {
+    actAs(panitia);
+    const forged = diputuskan((row) =>
+      row.nama === "Contoh Eko" ? { kategori: "tidak_ditemukan", calonJemaatIds: [], pilihan: { jenis: "baru" } } : null,
+    );
+    const result = await call(routes.commitImpor, {
+      method: "POST",
+      body: { baris: forged, wilayah: [{ kelompokWilayah: "Wil. 1", wilayahId: null }], statusKeanggotaan: "sidi", masaBerlakuHari: 30 },
+      params: { id: pemilihanA },
+    });
+    expect(result.status).toBe(400);
+    expect(result.body.error).toBe("Data Jemaat berubah sejak pratinjau dibuat (1 baris). Baca file lagi, lalu periksa keputusannya.");
+    expect((await svc.from("jemaat").select("id").eq("sumber", "impor_pemilihan").ilike("nama", "%Contoh Eko%")).data).toEqual([]);
+  });
+
+  it("commits atomically; the database derives the same values as the preview", async () => {
+    actAs(panitia);
+    const result = await call(routes.commitImpor, {
+      method: "POST",
+      body: { baris: diputuskan(), wilayah: [], statusKeanggotaan: "sidi", masaBerlakuHari: 30 },
+      params: { id: pemilihanA },
+    });
     expect(result.status).toBe(200);
-    expect(result.body.data).toEqual({ jumlahBaris: 15, jumlahBeres: 8, jumlahPeserta: 8 });
+    expect(result.body.data).toEqual({ cocok: 13, baru: 0, dikeluarkan: 2, peserta: 13, akun: 13 });
 
     const stored = must(
       await panitia.supabase
@@ -231,46 +279,34 @@ describe("import of the panitia's file (fixture)", () => {
         .eq("pemilihan_id", pemilihanA),
     );
     expect(stored).toHaveLength(15);
+    const sent = diputuskan();
     for (const row of stored) {
       const t = turunkan({ memilih: row.tanda_memilih as never, dipilih: row.tanda_dipilih as never, tidakDipilih: row.tanda_tidak_dipilih as never });
+      const answer = sent.find((r) => r.nama === row.nama && r.kelompokWilayah === row.kelompok_wilayah)!;
       expect({ m: row.dapat_memilih, d: row.dapat_dipilih, k: row.perlu_konfirmasi_memilih }, row.nama).toEqual({
-        m: t.dapatMemilih,
-        d: t.dapatDipilih,
-        k: t.perluKonfirmasiMemilih,
+        m: answer.dapatMemilih ?? t.dapatMemilih,
+        d: answer.dapatDipilih ?? t.dapatDipilih,
+        k: false,
       });
     }
     const budi = must(await svc.from("pemilihan_peserta").select("kelompok_wilayah, alasan_tidak_dapat_dipilih").eq("pemilihan_id", pemilihanA).eq("jemaat_id", j.budi!).single());
     expect(budi).toEqual({ kelompok_wilayah: "Wil. 1", alasan_tidak_dapat_dipilih: "Usia >65" });
-    expect((await logs()).at(-1)).toBe(
-      `Mengimpor peserta pemilihan "Pemilihan Uji Fixture ${RUN}": 15 baris dari 2 sheet (9 cocok, 3 ambigu, 1 tidak ditemukan, 2 error)`,
-    );
+    expect((await logs()).at(-1)).toBe(`Mengimpor peserta pemilihan "Pemilihan Uji Fixture ${RUN}": 13 cocok, 0 jemaat baru, 2 dikeluarkan`);
+    expect(must(await panitia.supabase.from("pemilihan_impor_baris").select("nama").eq("pemilihan_id", pemilihanA).eq("beres", false))).toEqual([]);
   });
 
-  it("Buka is refused while rows are unresolved", async () => {
-    actAs(panitia);
-    const result = await call(routes.ubahStatusPemilihan, { method: "POST", body: { aksi: "buka" }, params: { id: pemilihanA } });
-    expect(result.status).toBe(400);
-    expect(result.body.error).toBe("Masih ada 7 baris impor peserta yang belum beres. Selesaikan dulu sebelum membuka pemilihan.");
-    expect(must(await svc.from("pemilihan").select("status").eq("id", pemilihanA).single()).status).toBe("draft");
-  });
-
-  it("resolving rows: one jemaat per list, friendly refusal, logged", async () => {
+  it("corrections after the commit: one jemaat per list, friendly refusal, logged", async () => {
     actAs(panitia);
     const rows = must(await panitia.supabase.from("pemilihan_impor_baris").select("id, nama, kelompok_wilayah").eq("pemilihan_id", pemilihanA));
     const id = (kelompok: string, nama: string) => rows.find((r) => r.kelompok_wilayah === kelompok && r.nama === nama)!.id;
     const patch = (barisId: string, body: Record<string, unknown>) =>
       call(routes.perbaruiBarisImpor, { method: "PATCH", body, params: { id: pemilihanA, barisId } });
 
-    expect((await patch(id("Wil. 1", "Contoh Ester"), { jemaatId: j.ester })).status).toBe(200);
-    const dua = await patch(id("Maja", "Contoh Ester"), { jemaatId: j.ester });
+    const dua = await patch(id("Maja", "Contoh Ester"), { jemaatId: j.ester, dikeluarkan: false });
     expect(dua.status).toBe(400);
     expect(dua.body.error).toBe("Jemaat ini sudah dipakai di baris lain. Satu jemaat hanya boleh muncul sekali.");
-    expect((await patch(id("Maja", "Contoh Ester"), { dikeluarkan: true })).status).toBe(200);
-    expect((await patch(id("Wil. 1", "Contoh Eko"), { jemaatId: j.eko2 })).status).toBe(200);
-    expect((await patch(id("Maja", "Contoh Joko"), { dikeluarkan: true })).status).toBe(200);
-    expect((await patch(id("Wil. 1", "Contoh Gita Ananda"), { dapatDipilih: true })).status).toBe(200);
-    expect((await patch(id("Wil. 1", "Contoh Hana"), { dapatDipilih: false })).status).toBe(200);
-    expect((await patch(id("Maja", "Contoh Maria Ulfa"), { dapatMemilih: false })).status).toBe(200);
+    expect((await patch(id("Wil. 1", "Contoh Eko"), { jemaatId: j.eko1 })).status).toBe(200);
+    expect((await patch(id("Wil. 1", "Contoh Hana"), { dapatDipilih: true })).status).toBe(200);
     expect((await patch(id("Maja", "Contoh Lukas"), {})).status).toBe(400);
 
     const belum = must(await panitia.supabase.from("pemilihan_impor_baris").select("nama").eq("pemilihan_id", pemilihanA).eq("beres", false));
@@ -321,8 +357,17 @@ describe("an election opened, assisted, closed", () => {
     expect(preview.status).toBe(200);
     const data = preview.body.data as unknown as Pratinjau;
     expect(data.baris.every((r) => r.kategori === "cocok" && r.kelompokWilayah === "Teluk Lada")).toBe(true);
-    const saved = await call(routes.simpanImpor, { method: "POST", body: { baris: data.baris, jumlahLembar: 1 }, params: { id: pemilihanB } });
-    expect(saved.body.data).toEqual({ jumlahBaris: 15, jumlahBeres: 15, jumlahPeserta: 15 });
+    const saved = await call(routes.commitImpor, {
+      method: "POST",
+      body: {
+        baris: data.baris.map((row) => ({ ...row, pilihan: { jenis: "pakai", jemaatId: row.jemaatId }, dapatMemilih: null, dapatDipilih: null })),
+        wilayah: [],
+        statusKeanggotaan: "sidi",
+        masaBerlakuHari: 30,
+      },
+      params: { id: pemilihanB },
+    });
+    expect(saved.body.data).toEqual({ cocok: 15, baru: 0, dikeluarkan: 0, peserta: 15, akun: 14 });
   });
 
   it("opens through the route, logged; then the list is frozen", async () => {
@@ -331,16 +376,19 @@ describe("an election opened, assisted, closed", () => {
     expect(buka.status).toBe(200);
     expect((await logs()).at(-1)).toBe(`Membuka pemilihan "Pemilihan Uji Penuh ${RUN}"`);
 
-    const again = await call(routes.simpanImpor, {
+    const again = await call(routes.commitImpor, {
       method: "POST",
       body: {
         baris: [
           {
             sumber: "x › y", kelompokWilayah: "y", baris: 8, nomor: null, nama: "Siapa", domisili: null, tandaMemilih: "ya",
             tandaDipilih: "ya", tandaTidakDipilih: "kosong", usia: null, keterangan: null, kategori: "cocok", calonJemaatIds: [lain], jemaatId: lain, catatan: [],
+            pilihan: { jenis: "pakai", jemaatId: lain }, dapatMemilih: null, dapatDipilih: null,
           },
         ],
-        jumlahLembar: 1,
+        wilayah: [],
+        statusKeanggotaan: "sidi",
+        masaBerlakuHari: 30,
       },
       params: { id: pemilihanB },
     });

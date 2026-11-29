@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 
 import { logActivity } from "@/lib/activity-log";
-import { isJemaat } from "@/lib/auth/portal";
+import { isJemaat, PASSWORD_SEMENTARA_KEDALUWARSA, passwordSementaraKedaluwarsa } from "@/lib/auth/portal";
 import { getAuthenticatedUser } from "@/lib/auth/session";
 import { createClient } from "@/lib/supabase/server";
 
@@ -31,6 +31,8 @@ export async function gantiPasswordSementara(
   if (!user) redirect("/portal/masuk");
   if (!isJemaat(user)) redirect("/portal?error=akses");
   if (!user.wajibGantiPassword) redirect("/jemaat");
+  // Checked before the password is touched: an expired temporary password can't be replaced from here (§18.8).
+  if (passwordSementaraKedaluwarsa(user)) return { error: PASSWORD_SEMENTARA_KEDALUWARSA };
 
   const parsed = passwordSchema.safeParse({
     password: formData.get("password") ?? "",
@@ -49,6 +51,7 @@ export async function gantiPasswordSementara(
 
   const cleared = await supabase.rpc("selesai_ganti_password_sementara");
   if (cleared.error) {
+    if (cleared.error.code === "PT410") return { error: PASSWORD_SEMENTARA_KEDALUWARSA };
     // The password did change; the next visit lands here again and can retry.
     console.error("[ganti-password] clearing the flag failed:", cleared.error.code);
     return { error: "Password tersimpan, tapi gagal melanjutkan. Muat ulang halaman ini." };

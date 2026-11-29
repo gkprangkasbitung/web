@@ -75,6 +75,20 @@ export function JemaatDetailView({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [verifying, setVerifying] = useState(false);
+
+  async function verifikasi() {
+    setVerifying(true);
+    try {
+      await apiFetch(`/api/admin/jemaat/${detail.id}/verifikasi`, { method: "POST" });
+      toast.success("Ditandai sudah diverifikasi");
+      router.refresh();
+    } catch (verifyError) {
+      toast.error(errorMessage(verifyError));
+    } finally {
+      setVerifying(false);
+    }
+  }
 
   async function submit() {
     if (!values.nama.trim()) {
@@ -131,11 +145,23 @@ export function JemaatDetailView({
                 {labelsById.get(id) ?? id}
               </Badge>
             ))}
+            {detail.dariImpor && <Badge variant="outline-accent">Dari impor pemilihan</Badge>}
+            {detail.perluVerifikasi && <Badge variant="neutral">Perlu verifikasi</Badge>}
           </div>
+          {detail.dariImpor && detail.namaImpor && (
+            <p className="text-sm text-muted-foreground">
+              Ditulis di daftar peserta sebagai <span className="font-medium text-foreground">{detail.namaImpor}</span>.
+            </p>
+          )}
         </div>
 
         {canWrite && (
-          <div className="flex shrink-0 gap-2">
+          <div className="flex shrink-0 flex-wrap gap-2">
+            {detail.perluVerifikasi && (
+              <Button variant="outline" onClick={verifikasi} disabled={verifying} focusableWhenDisabled>
+                Tandai sudah diverifikasi
+              </Button>
+            )}
             <Button variant="outline" onClick={() => setDeleteOpen(true)}>
               Hapus
             </Button>

@@ -69,11 +69,63 @@ export type CreatedAccount = {
   disesuaikan: boolean;
   /** Shown once, for the slip. */
   password: string;
+  /** When the temporary password expires (ISO). */
+  berlakuSampai: string;
 };
 
 export type FailedAccount = { jemaatId: string; nama: string; username: string; error: string };
 
 export type CreateAccountsResult = { created: CreatedAccount[]; failed: FailedAccount[] };
+
+/** Temporary passwords outside an election import expire after 30 days (stage 14e). */
+export const MASA_BERLAKU_HARI_DEFAULT = 30;
+
+export function berlakuSampaiDefault(now: Date = new Date()): string {
+  return new Date(now.getTime() + MASA_BERLAKU_HARI_DEFAULT * 24 * 60 * 60 * 1000).toISOString();
+}
+
+export type CreateWithRetryOutcome =
+  | { ok: true; username: string }
+  | { ok: false; error: string; /** The jemaat got an account meanwhile (made elsewhere). */ linked: boolean };
+
+/**
+ * Creates one username account (brief §18.7): `base`, then base2, base3, …
+ * on a clash (GoTrue's `email_exists`), at most 20 usernames. Any other
+ * refusal is GoTrue hiding a Postgres error; the likely one is a jemaat
+ * linked in the meantime (0039's trigger), which `linkedNow` re-reads
+ * (null when it can't tell). The password is never logged.
+ */
+export async function createWithRetry({
+  base,
+  jemaatId,
+  password,
+  berlakuSampai,
+  linkedNow,
+}: {
+  base: string;
+  jemaatId: string;
+  password: string;
+  berlakuSampai: string;
+  linkedNow: () => Promise<boolean | null>;
+}): Promise<CreateWithRetryOutcome> {
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
+    const username = withSuffix(base, attempt);
+    const created = await createUsernameAccount({
+      email: portalAuthEmail(username),
+      username,
+      jemaatId,
+      password,
+      berlakuSampai,
+    });
+    if (created.ok) return { ok: true, username };
+    if (created.reason !== "taken") {
+      if ((await linkedNow()) === true) return { ok: false, error: JEMAAT_TAKEN, linked: true };
+      console.error(`[username-accounts] createUser failed for jemaat ${jemaatId}: ${created.message}`);
+      return { ok: false, error: "Akun gagal dibuat. Coba lagi.", linked: false };
+    }
+  }
+  return { ok: false, error: `Username ini dan ${MAX_ATTEMPTS - 1} variasinya sudah dipakai. Pilih username lain.`, linked: false };
+}
 
 /** Names of the batch's jemaat, and which already have an account; null on a database error. */
 async function preCheck(
@@ -148,35 +200,22 @@ export async function createUsernameAccountsRoute(request: Request): Promise<Nex
   }
 
   const result: CreateAccountsResult = { created: [], failed: [] };
+  const berlakuSampai = berlakuSampaiDefault();
   for (const item of items) {
     const nama = names.get(item.jemaatId)!;
     const password = generateTempPassword();
-    let outcome: { username: string } | { error: string } | null = null;
-
-    for (let attempt = 1; attempt <= MAX_ATTEMPTS && !outcome; attempt += 1) {
-      const username = withSuffix(item.username, attempt);
-      const created = await createUsernameAccount({
-        email: portalAuthEmail(username),
-        username,
-        jemaatId: item.jemaatId,
-        password,
-      });
-      if (created.ok) {
-        outcome = { username };
-      } else if (created.reason !== "taken") {
-        // GoTrue hides the Postgres error. The likely one is a jemaat linked
-        // in the meantime (0039's trigger); anything else is unexpected.
+    const outcome = await createWithRetry({
+      base: item.username,
+      jemaatId: item.jemaatId,
+      password,
+      berlakuSampai,
+      linkedNow: async () => {
         const now = await preCheck(supabase, [item.jemaatId], asPanitia);
-        if (now && now.linked.length > 0) outcome = { error: JEMAAT_TAKEN };
-        else {
-          console.error(`[username-accounts] createUser failed for jemaat ${item.jemaatId}: ${created.message}`);
-          outcome = { error: "Akun gagal dibuat. Coba lagi." };
-        }
-      }
-    }
-    outcome ??= { error: "Username ini dan 19 variasinya sudah dipakai. Pilih username lain." };
+        return now ? now.linked.length > 0 : null;
+      },
+    });
 
-    if ("error" in outcome) {
+    if (!outcome.ok) {
       result.failed.push({ jemaatId: item.jemaatId, nama, username: item.username, error: outcome.error });
       continue;
     }
@@ -186,6 +225,7 @@ export async function createUsernameAccountsRoute(request: Request): Promise<Nex
       username: outcome.username,
       disesuaikan: outcome.username !== item.username,
       password,
+      berlakuSampai,
     });
     await logActivity({
       supabase,
@@ -205,7 +245,7 @@ export async function createUsernameAccountsRoute(request: Request): Promise<Nex
   return noStore(ok(result, 201));
 }
 
-export type ResetPasswordResult = { nama: string; username: string | null; password: string };
+export type ResetPasswordResult = { nama: string; username: string | null; password: string; berlakuSampai: string };
 
 const idSchema = z.uuid();
 
@@ -261,5 +301,7 @@ export async function resetPasswordRoute(
     module: "users",
     activity: `Mereset password akun ${quote(target.username ?? target.email)} (${target.nama})`,
   });
-  return noStore(ok({ nama: target.nama, username: target.username, password } satisfies ResetPasswordResult));
+  return noStore(
+    ok({ nama: target.nama, username: target.username, password, berlakuSampai: target.berlaku_sampai } satisfies ResetPasswordResult),
+  );
 }

@@ -244,15 +244,19 @@ select is(
      and (p.proname ~ 'pemilihan|suara|kandidat|partisipasi')
      and has_function_privilege('authenticated', p.oid, 'execute')),
   -- Stage 14b (0040) added the panitia's functions; pemilihan_panitia.test.sql covers them.
+  -- Stage 14e (0041) dropped impor_peserta_pemilihan and added the account
+  -- functions and pemilihan_daftar_wilayah; pemilihan_impor_akun.test.sql covers them.
   array[
     'berikan_suara_dibantu(uuid,uuid,text,uuid[],uuid[])', 'hasil_partisipasi(uuid)', 'hasil_suara(uuid)',
-    'impor_peserta_pemilihan(uuid,jsonb)', 'pemilihan_belum_memilih(uuid)', 'pemilihan_daftar_jemaat()',
+    'pemilihan_akun_belum_login(uuid)', 'pemilihan_akun_catat(uuid,jsonb)', 'pemilihan_akun_klaim(uuid,uuid,integer)',
+    'pemilihan_akun_mulai(uuid,text)', 'pemilihan_akun_proses(uuid)', 'pemilihan_akun_selesai(uuid,uuid)',
+    'pemilihan_akun_status(uuid)', 'pemilihan_belum_memilih(uuid)', 'pemilihan_daftar_jemaat()', 'pemilihan_daftar_wilayah()',
     'pemilihan_jemaat_akun(uuid[])', 'pemilihan_kandidat_admin(uuid)', 'pemilihan_pencatat(uuid)',
     'pemilihan_peserta_akun(uuid)', 'pemilihan_ringkasan()', 'pemilihan_untuk_bantu(uuid)',
     'portal.berikan_suara(uuid,uuid[],uuid[])', 'portal.hasil_pemilihan(uuid)', 'portal.kandidat(uuid)',
     'portal.pemilihan_aktif_saya()'
   ],
-  'authenticated can execute exactly the pemilihan API functions (seven from 14a, nine from 14b), none of the private helpers'
+  'authenticated can execute exactly the pemilihan API functions (14a, 14b, 14e), none of the private helpers'
 );
 select is(
   (select count(*)::int from pg_proc p
@@ -559,9 +563,10 @@ select throws_ok(
   $$ select * from portal.kandidat('38000000-0000-4000-8000-000000000e01') $$,
   'PM002', 'Anda tidak terdaftar sebagai pemilih pada pemilihan ini.', 'kandidat for a peserta who may not vote: refused'
 );
+-- Stage 14e (0041): the portal lists only elections the caller may vote in.
 select is(
-  (select array_agg(format('%s|%s', dapat_memilih, sudah_memilih)) from portal.pemilihan_aktif_saya()),
-  array['f|f'], 'C sees E1 as a peserta who may not vote'
+  (select count(*)::int from portal.pemilihan_aktif_saya()),
+  0, 'C, a peserta who may not vote, sees no election'
 );
 select pg_temp.sebagai('38000000-0000-4000-8000-00000000000a');
 select throws_ok(

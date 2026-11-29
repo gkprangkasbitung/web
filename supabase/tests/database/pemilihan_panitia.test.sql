@@ -1,5 +1,8 @@
 -- Pemilihan, the panitia's side (stage 14b; migration 0040): the peserta
 -- import and its resolution, the opening rule, and the panitia's reads.
+-- Stage 14e (0041) replaced impor_peserta_pemilihan with
+-- commit_impor_peserta, which takes every row already decided; the commit's
+-- own rules (new jemaat, accounts) are in pemilihan_impor_akun.test.sql.
 --
 -- People: P = panitia_pemilihan (own jemaat JP, a voter), S = super_admin,
 -- V = viewer (no pemilihan permission), R = a role with only pemilihan:read,
@@ -30,25 +33,33 @@ $$;
 create function pg_temp.k(i int) returns uuid language sql immutable as $$
   select ('40000000-0000-4000-8000-0000000001' || lpad(i::text, 2, '0'))::uuid;
 $$;
--- One import row as the app sends it.
+-- One import row as the app sends it, with the panitia's decision
+-- (keputusan 'pakai' uses p_jemaat; answers only where the ticks are open).
 create function pg_temp.baris(
   p_nama text, p_jemaat uuid, p_kategori text, p_memilih text, p_dipilih text, p_tidak text,
-  p_calon uuid[] default null, p_usia text default null, p_ket text default null, p_kelompok text default 'Wil. 1'
+  p_calon uuid[] default null, p_usia text default null, p_ket text default null, p_kelompok text default 'Wil. 1',
+  p_keputusan text default 'pakai', p_jawab_memilih boolean default null, p_jawab_dipilih boolean default null
 ) returns jsonb language sql immutable as $$
   select jsonb_build_object(
     'sumber', 'uji.xlsx › ' || p_kelompok, 'kelompok_wilayah', p_kelompok, 'baris', 8, 'nomor', '1',
     'nama', p_nama, 'domisili', null, 'tanda_memilih', p_memilih, 'tanda_dipilih', p_dipilih,
     'tanda_tidak_dipilih', p_tidak, 'usia', p_usia, 'keterangan', p_ket, 'kategori', p_kategori,
-    'calon_jemaat_ids', coalesce(to_jsonb(p_calon), case when p_jemaat is null then '[]'::jsonb else jsonb_build_array(p_jemaat) end),
-    'catatan', '[]'::jsonb, 'jemaat_id', p_jemaat
+    'calon_jemaat_ids', coalesce(to_jsonb(p_calon), case when p_jemaat is null or p_kategori = 'ambigu' then '[]'::jsonb else jsonb_build_array(p_jemaat) end),
+    'catatan', '[]'::jsonb, 'jemaat_id', p_jemaat,
+    'keputusan', p_keputusan, 'dapat_memilih', p_jawab_memilih, 'dapat_dipilih', p_jawab_dipilih
   );
+$$;
+-- The commit payload around some rows.
+create function pg_temp.impor(p_baris jsonb) returns jsonb language sql immutable as $$
+  select jsonb_build_object('baris', p_baris, 'wilayah', '[]'::jsonb, 'status_keanggotaan', 'sidi', 'masa_berlaku_hari', 30);
 $$;
 -- The import's row id for a name in X.
 create function pg_temp.b(p_nama text) returns uuid language sql stable as $$
   select id from public.pemilihan_impor_baris
   where pemilihan_id = '40000000-0000-4000-8000-000000000e01' and nama = p_nama;
 $$;
-grant execute on function pg_temp.sebagai(uuid), pg_temp.k(int), pg_temp.baris(text, uuid, text, text, text, text, uuid[], text, text, text), pg_temp.b(text)
+grant execute on function pg_temp.sebagai(uuid), pg_temp.k(int),
+  pg_temp.baris(text, uuid, text, text, text, text, uuid[], text, text, text, text, boolean, boolean), pg_temp.impor(jsonb), pg_temp.b(text)
   to authenticated, service_role;
 
 insert into auth.users (id, email, raw_user_meta_data) values
@@ -120,7 +131,7 @@ select ok(has_table_privilege('authenticated', 'public.pemilihan_impor_baris', '
 select is(
   (select count(*)::int from pg_proc
    where oid in (
-     'public.impor_peserta_pemilihan(uuid, jsonb)'::regprocedure,
+     'public.commit_impor_peserta(uuid, jsonb)'::regprocedure,
      'public.perbarui_baris_impor(uuid, uuid, boolean, boolean, boolean)'::regprocedure,
      'public.pemilihan_ringkasan()'::regprocedure, 'public.pemilihan_pencatat(uuid)'::regprocedure,
      'public.pemilihan_daftar_jemaat()'::regprocedure, 'public.pemilihan_peserta_akun(uuid)'::regprocedure,
@@ -129,7 +140,7 @@ select is(
      'private.pemilihan_impor_ke_peserta(public.pemilihan_impor_baris)'::regprocedure, 'private.pemilihan_nama_akun(uuid)'::regprocedure,
      'private.pemilihan_guard()'::regprocedure
    ) and prosecdef and proconfig = array['search_path=""']),
-  13, 'every 0040 function is security definer with an empty search_path'
+  13, 'every 0040 function (with 0041''s commit) is security definer with an empty search_path'
 );
 select is(
   (select count(*)::int from pg_proc p
@@ -150,48 +161,50 @@ select jsonb_build_array(
   pg_temp.baris('Ibu Anna', '40000000-0000-4000-8000-0000000000a0', 'cocok', 'ya', 'kosong', 'ya', null, '>65', 'sudah 2 periode'),
   pg_temp.baris('Bpk. Bima', '40000000-0000-4000-8000-0000000000b0', 'cocok', 'ya', 'tidak', 'ya', null, null, null, 'Maja'),
   pg_temp.baris('Bpk. Panitia', '40000000-0000-4000-8000-0000000000f0', 'cocok', 'ya', 'kosong', 'ya'),
-  pg_temp.baris('Uji Sama Nama', null, 'ambigu', 'ya', 'ya', 'kosong',
+  pg_temp.baris('Uji Sama Nama', '40000000-0000-4000-8000-0000000000c1', 'ambigu', 'ya', 'ya', 'kosong',
     array['40000000-0000-4000-8000-0000000000c1', '40000000-0000-4000-8000-0000000000c2']::uuid[]),
-  pg_temp.baris('Uji Tidak Ada', null, 'tidak_ditemukan', 'ya', 'ya', 'kosong'),
-  pg_temp.baris('Uji Empat Error', '40000000-0000-4000-8000-0000000000e0', 'error', 'ya', 'ya', 'ya'),
-  pg_temp.baris('Uji Empat Konfirmasi', '40000000-0000-4000-8000-0000000000e9', 'cocok', 'kosong', 'ya', 'kosong', null, null, 'pindahan')
+  pg_temp.baris('Uji Tidak Ada', null, 'tidak_ditemukan', 'ya', 'ya', 'kosong', p_keputusan => 'keluarkan'),
+  pg_temp.baris('Uji Empat Error', '40000000-0000-4000-8000-0000000000e0', 'error', 'ya', 'ya', 'ya', p_jawab_dipilih => true),
+  pg_temp.baris('Uji Empat Konfirmasi', '40000000-0000-4000-8000-0000000000e9', 'cocok', 'kosong', 'ya', 'kosong', null, null, 'pindahan',
+    p_jawab_memilih => true)
 ) || (select jsonb_agg(pg_temp.baris('Uji Kandidat ' || lpad(i::text, 2, '0'), pg_temp.k(i), 'cocok', 'ya', 'ya', 'kosong') order by i)
       from generate_series(1, 10) as i) as v;
 grant select on impor_x to authenticated;
 
 select pg_temp.sebagai('40000000-0000-4000-8000-000000000003');
 select throws_ok(
-  $$ select * from public.impor_peserta_pemilihan('40000000-0000-4000-8000-000000000e01', (select v from impor_x)) $$,
+  $$ select * from public.commit_impor_peserta('40000000-0000-4000-8000-000000000e01', pg_temp.impor((select v from impor_x))) $$,
   '42501', null::text, 'viewer can''t import'
 );
 select pg_temp.sebagai('40000000-0000-4000-8000-000000000004');
 select throws_ok(
-  $$ select * from public.impor_peserta_pemilihan('40000000-0000-4000-8000-000000000e01', (select v from impor_x)) $$,
+  $$ select * from public.commit_impor_peserta('40000000-0000-4000-8000-000000000e01', pg_temp.impor((select v from impor_x))) $$,
   '42501', null::text, 'pemilihan:read alone can''t import'
 );
 
 select pg_temp.sebagai('40000000-0000-4000-8000-000000000001');
 select is(
-  (select format('%s|%s|%s', jumlah_baris, jumlah_beres, jumlah_peserta)
-   from public.impor_peserta_pemilihan('40000000-0000-4000-8000-000000000e01', (select v from impor_x))),
-  '17|13|13', 'the panitia imports 17 rows: 13 resolved and on the peserta list'
+  (select format('%s|%s|%s|%s', jumlah_cocok, jumlah_baru, jumlah_dikeluarkan, jumlah_peserta)
+   from public.commit_impor_peserta('40000000-0000-4000-8000-000000000e01', pg_temp.impor((select v from impor_x)))),
+  '16|0|1|16', 'the panitia commits 17 decided rows: 16 on the peserta list, 1 left out'
 );
 select pg_temp.sebagai(null);
 
 select is(
   (select format('%s|%s|%s|%s', dapat_memilih, dapat_dipilih, perlu_konfirmasi_memilih, beres) from public.pemilihan_impor_baris where id = pg_temp.b('Uji Empat Error')),
-  't||f|f', 'two ticks in Dapat Dipilih / Tidak Dapat Dipilih: dapat_dipilih unknown, not resolved'
+  't|t|f|t', 'two ticks in Dapat Dipilih / Tidak Dapat Dipilih: the panitia''s answer is used'
 );
 select is(
   (select format('%s|%s|%s|%s', dapat_memilih, dapat_dipilih, perlu_konfirmasi_memilih, beres) from public.pemilihan_impor_baris where id = pg_temp.b('Uji Empat Konfirmasi')),
-  'f|t|t|f', 'a blank Dapat Memilih is no, pending confirmation'
+  't|t|f|t', 'a blank Dapat Memilih takes the panitia''s confirmation'
 );
 select is(
   (select format('%s|%s', dapat_dipilih, beres) from public.pemilihan_impor_baris where id = pg_temp.b('Bpk. Bima')),
   'f|t', 'an explicit "tidak" with a tick in Tidak Dapat Dipilih is resolved'
 );
 select is(
-  (select beres from public.pemilihan_impor_baris where id = pg_temp.b('Uji Sama Nama')), false, 'an Ambigu row waits for the panitia'
+  (select format('%s|%s', jemaat_id, beres) from public.pemilihan_impor_baris where id = pg_temp.b('Uji Sama Nama')),
+  '40000000-0000-4000-8000-0000000000c1|t', 'an Ambigu row takes the jemaat the panitia picked'
 );
 select is(
   (select format('%s|%s|%s', kelompok_wilayah, alasan_tidak_dapat_dipilih, keterangan) from public.pemilihan_peserta
@@ -216,59 +229,63 @@ select throws_ok(
 -- Refused imports leave the list as it was.
 select pg_temp.sebagai('40000000-0000-4000-8000-000000000001');
 select throws_ok(
-  $$ select * from public.impor_peserta_pemilihan('40000000-0000-4000-8000-000000000e01', jsonb_build_array(
+  $$ select * from public.commit_impor_peserta('40000000-0000-4000-8000-000000000e01', pg_temp.impor(jsonb_build_array(
        pg_temp.baris('Satu', '40000000-0000-4000-8000-0000000000d0', 'cocok', 'ya', 'ya', 'kosong'),
-       pg_temp.baris('Dua', '40000000-0000-4000-8000-0000000000d0', 'cocok', 'ya', 'ya', 'kosong'))) $$,
-  '23505', 'Satu jemaat hanya boleh muncul sekali di daftar peserta. Ada jemaat yang dicocokkan ke lebih dari satu baris.',
+       pg_temp.baris('Dua', '40000000-0000-4000-8000-0000000000d0', 'cocok', 'ya', 'ya', 'kosong')))) $$,
+  '23505', 'Satu jemaat hanya boleh muncul sekali di daftar peserta. Ada jemaat yang dipilih untuk lebih dari satu baris.',
   'one jemaat on two rows is refused'
 );
 select throws_ok(
-  $$ select * from public.impor_peserta_pemilihan('40000000-0000-4000-8000-000000000e01', jsonb_build_array(
+  $$ select * from public.commit_impor_peserta('40000000-0000-4000-8000-000000000e01', pg_temp.impor(jsonb_build_array(
        pg_temp.baris('Salah', '40000000-0000-4000-8000-0000000000d0', 'cocok', 'ya', 'ya', 'kosong',
-         array['40000000-0000-4000-8000-0000000000b0']::uuid[]))) $$,
+         array['40000000-0000-4000-8000-0000000000b0']::uuid[])))) $$,
   '22023', 'Data impor tidak valid.', 'a match outside its own candidates is refused'
 );
 select throws_ok(
-  $$ select * from public.impor_peserta_pemilihan('40000000-0000-4000-8000-000000000e01', jsonb_build_array(
-       pg_temp.baris('Tanda', '40000000-0000-4000-8000-0000000000d0', 'cocok', 'centang', 'ya', 'kosong'))) $$,
+  $$ select * from public.commit_impor_peserta('40000000-0000-4000-8000-000000000e01', pg_temp.impor(jsonb_build_array(
+       pg_temp.baris('Tanda', '40000000-0000-4000-8000-0000000000d0', 'cocok', 'centang', 'ya', 'kosong', p_jawab_memilih => true)))) $$,
   '22023', 'Data impor tidak valid.', 'an unknown tick state is refused (CHECK)'
 );
 select throws_ok(
-  $$ select * from public.impor_peserta_pemilihan('40000000-0000-4000-8000-000000000e01', jsonb_build_array(
-       pg_temp.baris('Hilang', '40000000-0000-4000-8000-00000000ffff', 'cocok', 'ya', 'ya', 'kosong'))) $$,
+  $$ select * from public.commit_impor_peserta('40000000-0000-4000-8000-000000000e01', pg_temp.impor(jsonb_build_array(
+       pg_temp.baris('Hilang', '40000000-0000-4000-8000-00000000ffff', 'cocok', 'ya', 'ya', 'kosong')))) $$,
   '22023', 'Ada jemaat yang tidak ditemukan. Muat ulang halaman, lalu impor lagi.', 'an unknown jemaat is refused'
 );
 select throws_ok(
-  $$ select * from public.impor_peserta_pemilihan('40000000-0000-4000-8000-000000000e01', '[]'::jsonb) $$,
+  $$ select * from public.commit_impor_peserta('40000000-0000-4000-8000-000000000e01', pg_temp.impor('[]'::jsonb)) $$,
   '22023', 'Tidak ada baris peserta untuk diimpor.', 'an empty import is refused'
 );
 select throws_ok(
-  $$ select * from public.impor_peserta_pemilihan('40000000-0000-4000-8000-000000000e01', '{"a": 1}'::jsonb) $$,
+  $$ select * from public.commit_impor_peserta('40000000-0000-4000-8000-000000000e01', '{"baris": {"a": 1}}'::jsonb) $$,
   '22023', 'Data impor tidak valid.', 'a non-array import is refused'
 );
 select throws_ok(
-  $$ select * from public.impor_peserta_pemilihan('40000000-0000-4000-8000-00000000ffff', (select v from impor_x)) $$,
+  $$ select * from public.commit_impor_peserta('40000000-0000-4000-8000-00000000ffff', pg_temp.impor((select v from impor_x))) $$,
   'P0002', 'Pemilihan tidak ditemukan.', 'an unknown election'
 );
 select pg_temp.sebagai(null);
 select is(
   (select format('%s|%s', (select count(*) from public.pemilihan_impor_baris where pemilihan_id = '40000000-0000-4000-8000-000000000e01'),
                           (select count(*) from public.pemilihan_peserta where pemilihan_id = '40000000-0000-4000-8000-000000000e01'))),
-  '17|13', '... and every refused import left the list as it was'
+  '17|16', '... and every refused import left the list as it was'
 );
 
 -- ---------------------------------------------------------------------------
--- Opening waits for every row
+-- Opening waits for every row (a row taken back without a jemaat)
 -- ---------------------------------------------------------------------------
 select pg_temp.sebagai('40000000-0000-4000-8000-000000000001');
+select is(
+  (select format('%s|%s', dikeluarkan, beres) from public.perbarui_baris_impor(pg_temp.b('Uji Tidak Ada'), p_dikeluarkan => false)),
+  'f|f', 'taking a left-out row without a jemaat back leaves it unresolved'
+);
 select throws_ok(
   $$ update public.pemilihan set status = 'dibuka' where id = '40000000-0000-4000-8000-000000000e01' $$,
-  'PM011', 'Masih ada 4 baris impor peserta yang belum beres. Selesaikan dulu sebelum membuka pemilihan.',
+  'PM011', 'Masih ada 1 baris impor peserta yang belum beres. Selesaikan dulu sebelum membuka pemilihan.',
   'opening is refused while rows are unresolved'
 );
 select is(
   (select baris_belum_beres from public.pemilihan_ringkasan() where pemilihan_id = '40000000-0000-4000-8000-000000000e01'),
-  4, 'pemilihan_ringkasan counts the unresolved rows'
+  1, 'pemilihan_ringkasan counts the unresolved rows'
 );
 
 -- ---------------------------------------------------------------------------
@@ -291,13 +308,9 @@ select throws_ok(
   'a jemaat already on another row can''t be picked'
 );
 select is(
-  (select format('%s|%s', jemaat_id, beres) from public.perbarui_baris_impor(pg_temp.b('Uji Sama Nama'), '40000000-0000-4000-8000-0000000000c1')),
-  '40000000-0000-4000-8000-0000000000c1|t', 'picking the jemaat for an Ambigu row resolves it'
-);
-select is(
   (select format('%s|%s', nama_tampilan, dapat_dipilih) from public.pemilihan_peserta
    where pemilihan_id = '40000000-0000-4000-8000-000000000e01' and jemaat_id = '40000000-0000-4000-8000-0000000000c1'),
-  'Uji Sama Nama|t', '... and puts it on the peserta list under the name from the file'
+  'Uji Sama Nama|t', 'the Ambigu pick is on the peserta list under the name from the file'
 );
 select is(
   (select format('%s|%s', jemaat_id, beres) from public.perbarui_baris_impor(pg_temp.b('Uji Sama Nama'), '40000000-0000-4000-8000-0000000000c2')),
@@ -366,7 +379,7 @@ select lives_ok(
   'the election opens once every row is resolved'
 );
 select throws_ok(
-  $$ select * from public.impor_peserta_pemilihan('40000000-0000-4000-8000-000000000e01', (select v from impor_x)) $$,
+  $$ select * from public.commit_impor_peserta('40000000-0000-4000-8000-000000000e01', pg_temp.impor((select v from impor_x))) $$,
   'PM010', 'Daftar peserta tidak bisa diubah setelah pemilihan dibuka.', 'no re-import after opening'
 );
 select throws_ok(
@@ -503,8 +516,8 @@ select pg_temp.sebagai(null);
 insert into public.pemilihan (id, nama) values ('40000000-0000-4000-8000-000000000e03', 'Pemilihan Uji Hapus');
 select pg_temp.sebagai('40000000-0000-4000-8000-000000000001');
 select lives_ok(
-  $$ select * from public.impor_peserta_pemilihan('40000000-0000-4000-8000-000000000e03', jsonb_build_array(
-       pg_temp.baris('Satu', '40000000-0000-4000-8000-0000000000d0', 'cocok', 'ya', 'ya', 'kosong'))) $$,
+  $$ select * from public.commit_impor_peserta('40000000-0000-4000-8000-000000000e03', pg_temp.impor(jsonb_build_array(
+       pg_temp.baris('Satu', '40000000-0000-4000-8000-0000000000d0', 'cocok', 'ya', 'ya', 'kosong')))) $$,
   'importing into another draft'
 );
 select lives_ok($$ delete from public.pemilihan where id = '40000000-0000-4000-8000-000000000e03' $$, 'a draft with an import can be deleted');

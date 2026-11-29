@@ -35,10 +35,13 @@ const columns = [
     enableSorting: true,
     meta: { search: true, className: "font-medium" },
     cell: ({ row }) => (
-      <Link href={`/admin/jemaat/${row.original.id}`} className="flex items-center gap-2 hover:underline">
-        <InitialsAvatar name={row.original.nama} />
-        {row.original.nama}
-      </Link>
+      <span className="flex flex-wrap items-center gap-2">
+        <Link href={`/admin/jemaat/${row.original.id}`} className="flex items-center gap-2 hover:underline">
+          <InitialsAvatar name={row.original.nama} />
+          {row.original.nama}
+        </Link>
+        {row.original.dariImpor && <Badge variant="outline-accent">Dari impor pemilihan</Badge>}
+      </span>
     ),
   }),
   helper.accessor("keluargaNama", {
@@ -65,6 +68,15 @@ const columns = [
       const status = getValue();
       if (!status) return <span className="text-muted-foreground">—</span>;
       return <Badge variant={STATUS_KEANGGOTAAN_BADGE[status]}>{STATUS_KEANGGOTAAN_LABELS[status]}</Badge>;
+    },
+  }),
+  // Brief §18.8: records an import created wait for the secretariat.
+  helper.accessor((row) => (row.perluVerifikasi ? "perlu" : null), {
+    id: "verifikasi",
+    header: "Verifikasi",
+    meta: {
+      facetOnly: true,
+      facet: { title: "Perlu verifikasi", formatValue: () => "Perlu verifikasi", emptyLabel: "Sudah diverifikasi" },
     },
   }),
   helper.accessor("noHp", {

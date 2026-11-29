@@ -112,13 +112,13 @@ export type Database = {
                   ]
                 },"jemaat": {
                   Row: {
-                    "alamat": string | null,"created_at": string,"hubungan_keluarga": string | null,"id": string,"jenis_kelamin": string | null,"keluarga_id": string | null,"nama": string,"no_hp": string | null,"nomor_anggota": string | null,"pekerjaan": string | null,"status_keanggotaan": string | null,"sudah_baptis": boolean,"sudah_sidi": boolean,"tanggal_lahir": string | null,"tanggal_masuk": string | null,"wilayah_id": string | null
+                    "alamat": string | null,"created_at": string,"hubungan_keluarga": string | null,"id": string,"jenis_kelamin": string | null,"keluarga_id": string | null,"nama": string,"nama_impor": string | null,"no_hp": string | null,"nomor_anggota": string | null,"pekerjaan": string | null,"perlu_verifikasi": boolean,"status_keanggotaan": string | null,"sudah_baptis": boolean,"sudah_sidi": boolean,"sumber": string,"tanggal_lahir": string | null,"tanggal_masuk": string | null,"wilayah_id": string | null
                   }
                   Insert: {
-                    "alamat"?: string | null,"created_at"?: string,"hubungan_keluarga"?: string | null,"id"?: string,"jenis_kelamin"?: string | null,"keluarga_id"?: string | null,"nama": string,"no_hp"?: string | null,"nomor_anggota"?: string | null,"pekerjaan"?: string | null,"status_keanggotaan"?: string | null,"sudah_baptis"?: boolean,"sudah_sidi"?: boolean,"tanggal_lahir"?: string | null,"tanggal_masuk"?: string | null,"wilayah_id"?: string | null
+                    "alamat"?: string | null,"created_at"?: string,"hubungan_keluarga"?: string | null,"id"?: string,"jenis_kelamin"?: string | null,"keluarga_id"?: string | null,"nama": string,"nama_impor"?: string | null,"no_hp"?: string | null,"nomor_anggota"?: string | null,"pekerjaan"?: string | null,"perlu_verifikasi"?: boolean,"status_keanggotaan"?: string | null,"sudah_baptis"?: boolean,"sudah_sidi"?: boolean,"sumber"?: string,"tanggal_lahir"?: string | null,"tanggal_masuk"?: string | null,"wilayah_id"?: string | null
                   }
                   Update: {
-                    "alamat"?: string | null,"created_at"?: string,"hubungan_keluarga"?: string | null,"id"?: string,"jenis_kelamin"?: string | null,"keluarga_id"?: string | null,"nama"?: string,"no_hp"?: string | null,"nomor_anggota"?: string | null,"pekerjaan"?: string | null,"status_keanggotaan"?: string | null,"sudah_baptis"?: boolean,"sudah_sidi"?: boolean,"tanggal_lahir"?: string | null,"tanggal_masuk"?: string | null,"wilayah_id"?: string | null
+                    "alamat"?: string | null,"created_at"?: string,"hubungan_keluarga"?: string | null,"id"?: string,"jenis_kelamin"?: string | null,"keluarga_id"?: string | null,"nama"?: string,"nama_impor"?: string | null,"no_hp"?: string | null,"nomor_anggota"?: string | null,"pekerjaan"?: string | null,"perlu_verifikasi"?: boolean,"status_keanggotaan"?: string | null,"sudah_baptis"?: boolean,"sudah_sidi"?: boolean,"sumber"?: string,"tanggal_lahir"?: string | null,"tanggal_masuk"?: string | null,"wilayah_id"?: string | null
                   }
                   Relationships: [
                     {
@@ -372,16 +372,41 @@ isOneToOne: false
                   ]
                 },"pemilihan": {
                   Row: {
-                    "created_at": string,"created_by": string | null,"dibuka_oleh": string | null,"dibuka_pada": string | null,"ditutup_oleh": string | null,"ditutup_pada": string | null,"diumumkan_oleh": string | null,"id": string,"nama": string,"periode": string | null,"status": string,"tampilkan_hasil_saat_berjalan": boolean,"updated_at": string,"waktu_dibuka": string | null,"waktu_ditutup": string | null,"waktu_diumumkan": string | null
+                    "created_at": string,"created_by": string | null,"dibuka_oleh": string | null,"dibuka_pada": string | null,"ditutup_oleh": string | null,"ditutup_pada": string | null,"diumumkan_oleh": string | null,"id": string,"masa_berlaku_password_hari": number,"nama": string,"periode": string | null,"status": string,"tampilkan_hasil_saat_berjalan": boolean,"updated_at": string,"waktu_dibuka": string | null,"waktu_ditutup": string | null,"waktu_diumumkan": string | null
                   }
                   Insert: {
-                    "created_at"?: string,"created_by"?: string | null,"dibuka_oleh"?: string | null,"dibuka_pada"?: string | null,"ditutup_oleh"?: string | null,"ditutup_pada"?: string | null,"diumumkan_oleh"?: string | null,"id"?: string,"nama": string,"periode"?: string | null,"status"?: string,"tampilkan_hasil_saat_berjalan"?: boolean,"updated_at"?: string,"waktu_dibuka"?: string | null,"waktu_ditutup"?: string | null,"waktu_diumumkan"?: string | null
+                    "created_at"?: string,"created_by"?: string | null,"dibuka_oleh"?: string | null,"dibuka_pada"?: string | null,"ditutup_oleh"?: string | null,"ditutup_pada"?: string | null,"diumumkan_oleh"?: string | null,"id"?: string,"masa_berlaku_password_hari"?: number,"nama": string,"periode"?: string | null,"status"?: string,"tampilkan_hasil_saat_berjalan"?: boolean,"updated_at"?: string,"waktu_dibuka"?: string | null,"waktu_ditutup"?: string | null,"waktu_diumumkan"?: string | null
                   }
                   Update: {
-                    "created_at"?: string,"created_by"?: string | null,"dibuka_oleh"?: string | null,"dibuka_pada"?: string | null,"ditutup_oleh"?: string | null,"ditutup_pada"?: string | null,"diumumkan_oleh"?: string | null,"id"?: string,"nama"?: string,"periode"?: string | null,"status"?: string,"tampilkan_hasil_saat_berjalan"?: boolean,"updated_at"?: string,"waktu_dibuka"?: string | null,"waktu_ditutup"?: string | null,"waktu_diumumkan"?: string | null
+                    "created_at"?: string,"created_by"?: string | null,"dibuka_oleh"?: string | null,"dibuka_pada"?: string | null,"ditutup_oleh"?: string | null,"ditutup_pada"?: string | null,"diumumkan_oleh"?: string | null,"id"?: string,"masa_berlaku_password_hari"?: number,"nama"?: string,"periode"?: string | null,"status"?: string,"tampilkan_hasil_saat_berjalan"?: boolean,"updated_at"?: string,"waktu_dibuka"?: string | null,"waktu_ditutup"?: string | null,"waktu_diumumkan"?: string | null
                   }
                   Relationships: [
                     
+                  ]
+                },"pemilihan_impor_akun": {
+                  Row: {
+                    "diproses_pada": string | null,"error": string | null,"jemaat_id": string,"pemilihan_id": string,"status": string
+                  }
+                  Insert: {
+                    "diproses_pada"?: string | null,"error"?: string | null,"jemaat_id": string,"pemilihan_id": string,"status"?: string
+                  }
+                  Update: {
+                    "diproses_pada"?: string | null,"error"?: string | null,"jemaat_id"?: string,"pemilihan_id"?: string,"status"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "pemilihan_impor_akun_jemaat_id_fkey"
+      columns: ["jemaat_id"]
+isOneToOne: false
+      referencedRelation: "jemaat"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "pemilihan_impor_akun_pemilihan_id_fkey"
+      columns: ["pemilihan_id"]
+isOneToOne: false
+      referencedRelation: "pemilihan"
+      referencedColumns: ["id"]
+    }
                   ]
                 },"pemilihan_impor_baris": {
                   Row: {
@@ -461,6 +486,25 @@ isOneToOne: false
       foreignKeyName: "pemilihan_peserta_pemilihan_id_fkey"
       columns: ["pemilihan_id"]
 isOneToOne: false
+      referencedRelation: "pemilihan"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"pemilihan_proses_akun": {
+                  Row: {
+                    "berlaku_sampai": string,"dimulai_oleh": string | null,"dimulai_pada": string,"mode": string,"pemilihan_id": string,"token": string
+                  }
+                  Insert: {
+                    "berlaku_sampai": string,"dimulai_oleh"?: string | null,"dimulai_pada": string,"mode": string,"pemilihan_id": string,"token": string
+                  }
+                  Update: {
+                    "berlaku_sampai"?: string,"dimulai_oleh"?: string | null,"dimulai_pada"?: string,"mode"?: string,"pemilihan_id"?: string,"token"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "pemilihan_proses_akun_pemilihan_id_fkey"
+      columns: ["pemilihan_id"]
+isOneToOne: true
       referencedRelation: "pemilihan"
       referencedColumns: ["id"]
     }
@@ -669,13 +713,13 @@ isOneToOne: false
                   ]
                 },"profiles": {
                   Row: {
-                    "avatar_url": string | null,"created_at": string,"email": string | null,"full_name": string | null,"id": string,"jemaat_id": string | null,"username": string | null,"wajib_ganti_password": boolean
+                    "avatar_url": string | null,"created_at": string,"email": string | null,"full_name": string | null,"id": string,"jemaat_id": string | null,"password_sementara_berlaku_sampai": string | null,"username": string | null,"wajib_ganti_password": boolean
                   }
                   Insert: {
-                    "avatar_url"?: string | null,"created_at"?: string,"email"?: string | null,"full_name"?: string | null,"id": string,"jemaat_id"?: string | null,"username"?: string | null,"wajib_ganti_password"?: boolean
+                    "avatar_url"?: string | null,"created_at"?: string,"email"?: string | null,"full_name"?: string | null,"id": string,"jemaat_id"?: string | null,"password_sementara_berlaku_sampai"?: string | null,"username"?: string | null,"wajib_ganti_password"?: boolean
                   }
                   Update: {
-                    "avatar_url"?: string | null,"created_at"?: string,"email"?: string | null,"full_name"?: string | null,"id"?: string,"jemaat_id"?: string | null,"username"?: string | null,"wajib_ganti_password"?: boolean
+                    "avatar_url"?: string | null,"created_at"?: string,"email"?: string | null,"full_name"?: string | null,"id"?: string,"jemaat_id"?: string | null,"password_sementara_berlaku_sampai"?: string | null,"username"?: string | null,"wajib_ganti_password"?: boolean
                   }
                   Relationships: [
                     {
@@ -925,6 +969,11 @@ isOneToOne: false
               "nama_pemilih": string,"waktu": string
             }[]
                            },
+"commit_impor_peserta":
+{ Args: { "p_payload": Json,"p_pemilihan_id": string }; Returns: {
+              "jumlah_akun": number,"jumlah_baru": number,"jumlah_cocok": number,"jumlah_dikeluarkan": number,"jumlah_peserta": number
+            }[]
+                           },
 "create_warta":
 { Args: { "p_judul_kebaktian": string,"p_renungan_ayat"?: string,"p_renungan_isi"?: string,"p_renungan_judul"?: string,"p_renungan_kitab"?: string,"p_renungan_sumber"?: string,"p_slug": string,"p_tanggal_kebaktian": string,"p_tema_kebaktian"?: string }; Returns: string
                            },
@@ -954,11 +1003,6 @@ isOneToOne: false
               "jemaat_id": string,"jumlah_suara": number,"kontes": string,"kontes_nama": string,"nama_tampilan": string,"peringkat": number
             }[]
                            },
-"impor_peserta_pemilihan":
-{ Args: { "p_baris": Json,"p_pemilihan_id": string }; Returns: {
-              "jumlah_baris": number,"jumlah_beres": number,"jumlah_peserta": number
-            }[]
-                           },
 "kegiatan_bulan":
 { Args: { "p_bulan": string }; Returns: {
               "id": string,"judul": string,"kategori_id": string,"kategori_nama": string,"kategori_warna": string,"slug": string,"tanggal_mulai": string,"tanggal_selesai": string,"tempat": string,"waktu_mulai": string,"waktu_selesai": string
@@ -975,6 +1019,35 @@ isOneToOne: false
 "link_user_jemaat":
 { Args: { "p_jemaat_id"?: string,"p_user_id": string }; Returns: undefined
                            },
+"pemilihan_akun_belum_login":
+{ Args: { "p_pemilihan_id": string }; Returns: {
+              "jemaat_id": string,"kelompok_wilayah": string,"nama_tampilan": string,"user_id": string,"username": string
+            }[]
+                           },
+"pemilihan_akun_catat":
+{ Args: { "p_hasil": Json,"p_pemilihan_id": string }; Returns: undefined
+                           },
+"pemilihan_akun_klaim":
+{ Args: { "p_batas"?: number,"p_pemilihan_id": string,"p_token": string }; Returns: {
+              "berlaku_sampai": string,"jemaat_id": string,"kelompok_wilayah": string,"nama": string,"nama_tampilan": string
+            }[]
+                           },
+"pemilihan_akun_mulai":
+{ Args: { "p_mode"?: string,"p_pemilihan_id": string }; Returns: string
+                           },
+"pemilihan_akun_proses":
+{ Args: { "p_pemilihan_id": string }; Returns: {
+              "berjalan": boolean,"berlaku_sampai": string,"mode": string
+            }[]
+                           },
+"pemilihan_akun_selesai":
+{ Args: { "p_pemilihan_id": string,"p_token": string }; Returns: undefined
+                           },
+"pemilihan_akun_status":
+{ Args: { "p_pemilihan_id": string }; Returns: {
+              "diproses_pada": string,"error": string,"jemaat_id": string,"kelompok_wilayah": string,"nama_tampilan": string,"status": string
+            }[]
+                           },
 "pemilihan_belum_memilih":
 { Args: { "p_pemilihan_id": string }; Returns: {
               "jemaat_id": string,"kelompok_wilayah": string,"nama_tampilan": string
@@ -982,7 +1055,12 @@ isOneToOne: false
                            },
 "pemilihan_daftar_jemaat":
 { Args: Record<PropertyKey, never>; Returns: {
-              "alamat": string,"id": string,"nama": string,"wilayah": string
+              "alamat": string,"id": string,"nama": string,"punya_akun": boolean,"wilayah": string
+            }[]
+                           },
+"pemilihan_daftar_wilayah":
+{ Args: Record<PropertyKey, never>; Returns: {
+              "id": string,"nama": string
             }[]
                            },
 "pemilihan_jemaat_akun":
@@ -1159,7 +1237,11 @@ isOneToOne: false
                            },
 "siapkan_reset_password":
 { Args: { "p_user_id": string }; Returns: {
-              "email": string,"nama": string,"username": string
+              "berlaku_sampai": string,"email": string,"nama": string,"username": string
+            }[]
+                           } |
+{ Args: { "p_berlaku_sampai": string,"p_user_id": string }; Returns: {
+              "berlaku_sampai": string,"email": string,"nama": string,"username": string
             }[]
                            },
 "situs_referenced_photo_paths":

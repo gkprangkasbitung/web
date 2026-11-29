@@ -34,6 +34,8 @@ export type PemilihanRow = {
   waktuDitutup: string | null;
   waktuDiumumkan: string | null;
   createdAt: string;
+  /** Days a temporary password from this election's import stays valid (§18.8). */
+  masaBerlakuHari: number;
   totalPemilih: number;
   sudahMemilih: number;
   persen: number;
@@ -100,7 +102,77 @@ export type PemilihanBantu = {
 export type PemilihBantu = { jemaatId: string; namaTampilan: string; kelompokWilayah: string | null };
 
 /** A jemaat the panitia can match a row to: Domisili's hint shows alamat and wilayah. */
-export type JemaatPilihan = { id: string; nama: string; alamat: string | null; wilayah: string | null };
+export type JemaatPilihan = {
+  id: string;
+  nama: string;
+  alamat: string | null;
+  wilayah: string | null;
+  /** Already has a Portal Jemaat account (the preview's "N akun akan dibuat"). */
+  punyaAkun: boolean;
+};
+
+/** A wilayah a sheet's new jemaat records can be put in (brief §18.8). */
+export type WilayahPilihan = { id: string; nama: string };
+
+/** Account status per peserta of an import (brief §18.8, stage 14e). */
+export const STATUS_AKUN = ["menunggu", "dibuat", "sudah_ada", "gagal"] as const;
+export type StatusAkun = (typeof STATUS_AKUN)[number];
+
+export const LABEL_STATUS_AKUN: Record<StatusAkun, string> = {
+  menunggu: "Menunggu",
+  dibuat: "Dibuat",
+  sudah_ada: "Sudah ada",
+  gagal: "Gagal",
+};
+
+export type AkunImporRow = {
+  jemaatId: string;
+  namaTampilan: string;
+  kelompokWilayah: string | null;
+  status: StatusAkun;
+  error: string | null;
+  diprosesPada: string | null;
+};
+
+/** Whether an account run is going for the election (its lease hasn't lapsed). */
+export type ProsesAkun = { berjalan: boolean; berlakuSampai: string | null };
+
+export type RingkasanAkun = Record<StatusAkun, number>;
+
+export function ringkasAkun(rows: readonly Pick<AkunImporRow, "status">[]): RingkasanAkun {
+  const out: RingkasanAkun = { menunggu: 0, dibuat: 0, sudah_ada: 0, gagal: 0 };
+  for (const row of rows) out[row.status] += 1;
+  return out;
+}
+
+/** One new or reset account, once, for the slips. Never stored. */
+export type AkunSlip = {
+  jemaatId: string;
+  nama: string;
+  kelompok: string | null;
+  username: string;
+  password: string;
+  berlakuSampai: string;
+  disesuaikan: boolean;
+};
+
+/** POST /api/admin/pemilihan/[id]/akun/proses: one batch of the run. */
+export type HasilBatchAkun = {
+  token: string;
+  /** No rows left for this run: the lease is released. */
+  selesai: boolean;
+  akun: AkunSlip[];
+  gagal: { jemaatId: string; nama: string; error: string }[];
+  ringkasan: RingkasanAkun;
+  /** A follow-up write failed after the accounts were made (they exist; the passwords are still here). */
+  peringatan: string | null;
+};
+
+/** POST /api/admin/pemilihan/[id]/akun/reset: one chunk of the bulk reset. */
+export type HasilResetAkun = { akun: AkunSlip[]; gagal: { nama: string; error: string }[] };
+
+/** GET /api/admin/pemilihan/[id]/akun/belum-login. */
+export type AkunBelumLogin = { userId: string; nama: string; kelompok: string | null };
 
 /** What still keeps a row from being resolved, in the panitia's words. Empty when resolved or left out. */
 export function masalahBaris(row: BarisImporRow): string[] {
@@ -170,7 +242,7 @@ export const tampilkanHasilInputSchema = z.strictObject({ aktif: z.boolean({ err
 const tanda = z.enum(["ya", "tidak", "kosong", "tidak_dikenal"]);
 const teks = (max: number) => z.string().max(max, INVALID);
 
-/** One row as the preview built it, sent back to be saved (impor_peserta_pemilihan re-derives the values). */
+/** One row as the preview built it, sent back to be committed (commit_impor_peserta re-derives the values). */
 export const barisImporInputSchema = z.strictObject({
   sumber: teks(300).min(1, INVALID),
   kelompokWilayah: teks(100).min(1, INVALID),
@@ -191,19 +263,76 @@ export const barisImporInputSchema = z.strictObject({
 
 export const MAKS_BARIS_IMPOR = 5000;
 
-export const simpanImporInputSchema = z.strictObject(
+/** Status keanggotaan a new jemaat record may get (the same values as Data Jemaat). */
+const STATUS_KEANGGOTAAN_BARU = ["simpatisan", "baptis_anak", "sidi", "anggota_penuh"] as const;
+
+const keputusanSchema = z.discriminatedUnion(
+  "jenis",
+  [
+    z.strictObject({ jenis: z.literal("pakai"), jemaatId: z.uuid({ error: INVALID }) }),
+    z.strictObject({ jenis: z.literal("baru") }),
+    z.strictObject({ jenis: z.literal("keluarkan") }),
+  ],
+  { error: INVALID },
+);
+
+/** A previewed row with the panitia's decision (brief §18.8). */
+export const barisCommitInputSchema = barisImporInputSchema.extend({
+  pilihan: keputusanSchema,
+  dapatMemilih: z.boolean().nullable(),
+  dapatDipilih: z.boolean().nullable(),
+});
+
+/** POST /api/admin/pemilihan/[id]/impor: the whole import, decided. */
+export const commitImporInputSchema = z.strictObject(
   {
     baris: z
-      .array(barisImporInputSchema, { error: INVALID })
+      .array(barisCommitInputSchema, { error: INVALID })
       .min(1, "Tidak ada baris peserta untuk diimpor.")
       .max(MAKS_BARIS_IMPOR, `Maksimal ${MAKS_BARIS_IMPOR} baris peserta sekali impor.`),
-    /** For the activity log: how many sheets were read. */
-    jumlahLembar: z.number().int().min(1).max(500),
+    /** Sheet → wilayah for the new jemaat records; null = tanpa wilayah. */
+    wilayah: z
+      .array(z.strictObject({ kelompokWilayah: teks(100).min(1, INVALID), wilayahId: z.uuid({ error: INVALID }).nullable() }), {
+        error: INVALID,
+      })
+      .max(500, INVALID),
+    statusKeanggotaan: z.enum(STATUS_KEANGGOTAAN_BARU, { error: "Status keanggotaan tidak dikenal." }),
+    masaBerlakuHari: z
+      .number({ error: "Masa berlaku password sementara harus 1–365 hari." })
+      .int("Masa berlaku password sementara harus 1–365 hari.")
+      .min(1, "Masa berlaku password sementara harus 1–365 hari.")
+      .max(365, "Masa berlaku password sementara harus 1–365 hari."),
   },
   { error: INVALID },
 );
 
-export type SimpanImporInput = z.infer<typeof simpanImporInputSchema>;
+export type CommitImporInput = z.infer<typeof commitImporInputSchema>;
+
+export type HasilCommitImpor = { cocok: number; baru: number; dikeluarkan: number; peserta: number; akun: number };
+
+export const MASA_BERLAKU_DEFAULT = 30;
+
+/** One batch of the account run, at most this many accounts. */
+export const AKUN_BATCH = 20;
+
+export const prosesAkunInputSchema = z.strictObject(
+  {
+    token: z.uuid({ error: INVALID }).optional(),
+    mode: z.enum(["menunggu", "gagal"], { error: INVALID }).default("menunggu"),
+  },
+  { error: INVALID },
+);
+
+export const resetAkunInputSchema = z.strictObject(
+  {
+    userIds: z
+      .array(z.uuid({ error: INVALID }), { error: INVALID })
+      .min(1, INVALID)
+      .max(AKUN_BATCH, INVALID)
+      .refine((ids) => new Set(ids).size === ids.length, INVALID),
+  },
+  { error: INVALID },
+);
 
 /** Resolving one imported row; an omitted field stays as it is. */
 export const perbaruiBarisInputSchema = z

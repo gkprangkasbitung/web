@@ -18,6 +18,7 @@ const ROW: PemilihanRow = {
   waktuDitutup: "2026-12-06T10:02:00.000Z",
   waktuDiumumkan: null,
   createdAt: "2026-11-20T01:00:00.000Z",
+  masaBerlakuHari: 30,
   totalPemilih: 40,
   sudahMemilih: 31,
   persen: 77.5,
